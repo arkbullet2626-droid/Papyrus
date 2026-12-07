@@ -12,6 +12,19 @@ namespace Papyrus;
 /// <summary>The shell: title bar, navigation on the left, one page on the right.</summary>
 public sealed partial class MainWindow : Window
 {
+
+    private const string DiscordInviteUrl = "https://discord.gg/u6D34HzhQx";
+
+    // "Join our Discord" in the side menu opens the invite in the default browser.
+    private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if ((args.InvokedItemContainer as FrameworkElement)?.Tag as string != "discord") return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(DiscordInviteUrl) { UseShellExecute = true });
+        }
+        catch { /* no default browser; nothing else to do */ }
+    }
     private readonly DispatcherTimer _stateTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
 
     public MainWindow()
