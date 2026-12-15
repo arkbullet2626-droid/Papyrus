@@ -15,9 +15,12 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock Text="Clips" Style="{StaticResource PageTitleStyle}" />
-            <Button Grid.Column="1" Content="Open clips folder" Click="OpenFolder_Click" VerticalAlignment="Center" />
+            <ComboBox x:Name="GameBox" Grid.Column="1" MinWidth="200" VerticalAlignment="Center" Visibility="Collapsed"
+                      SelectionChanged="GameBox_SelectionChanged" />
+            <Button Grid.Column="2" Content="Open clips folder" Click="OpenFolder_Click" VerticalAlignment="Center" />
         </Grid>
 
         <!-- Where clips are saved, or (while clips are selected) what you can do with them -->

@@ -282,6 +282,7 @@ public sealed partial class EditorPage : Page
         string source = _clipPath;
         string name = Path.GetFileNameWithoutExtension(source);
         string output = Path.Combine(Engine.ClipsDir, string.Format(CultureInfo.InvariantCulture, "{0}-edit-{1:HHmmss}.mp4", name, DateTime.Now));
+        ClipGames.Carry(source, output);                    // a renamed clip's edits stay under its game
 
         var args = new List<string>
         {

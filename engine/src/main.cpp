@@ -23,11 +23,13 @@
 #include <shellapi.h>
 #include <conio.h>
 #include <atomic>
+#include <vector>
 #include <cstdio>
 #include <cstdint>
 #include <cstdarg>
 #include <cstring>
 #include <cwchar>
+#include <cwctype>
 #include <clocale>
 
 #include "wgc_abi.h"
@@ -1152,6 +1154,130 @@ static void saveFeedback(bool ok, const wchar_t* detail) {
     if ((mode & 1) || ((mode & 2) && !shown)) Beep(ok ? 1200 : 300, ok ? 80 : 150);   // no pop-up possible: beep instead
 }
 
+// --- Naming clips after what was recorded -------------------------------------------------------------------------
+// "Rocket League 2026-12-15 15-11-31.mp4": the fullscreen app in front, else the game this worker records sound for,
+// else any fullscreen app on the main monitor, else "Desktop". Runs once per save, never per frame.
+
+static bool genericName(const wchar_t* s) {
+    if (!s[0]) return true;
+    wchar_t low[128];
+    int i = 0;
+    for (; s[i] && i < 127; i++) low[i] = towlower(s[i]);
+    low[i] = 0;
+    static const wchar_t* words[] = { L"unreal", L"shipping", L"launcher", L"client", L"engine", L"bootstrap", L"win64",
+                                      L"application", L"directx", L"vulkan", L"opengl", L"executable", L"game.exe" };
+    for (const wchar_t* w : words) if (wcsstr(low, w)) return true;
+    return false;
+}
+
+static void trimSpaces(wchar_t* s) {
+    size_t n = wcslen(s);
+    while (n && (s[n - 1] == L' ' || s[n - 1] == L'.' || s[n - 1] == L'-')) s[--n] = 0;
+    size_t lead = 0;
+    while (s[lead] == L' ') lead++;
+    if (lead) memmove(s, s + lead, (n - lead + 1) * sizeof(wchar_t));
+}
+
+// A readable name for a process: its file description ("Rocket League"), else its window title up to any " (" or
+// " - ", else the exe name without "-Win64-Shipping" and the like.
+static void appName(DWORD pid, HWND wnd, wchar_t* out, size_t cap) {
+    out[0] = 0;
+    wchar_t exe[MAX_PATH] = L"";
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        DWORD n = MAX_PATH;
+        if (!QueryFullProcessImageNameW(p, 0, exe, &n)) exe[0] = 0;
+        CloseHandle(p);
+    }
+    if (exe[0]) {
+        DWORD dummy = 0;
+        const DWORD size = GetFileVersionInfoSizeW(exe, &dummy);
+        if (size && size < 1u << 20) {
+            std::vector<uint8_t> info(size);
+            if (GetFileVersionInfoW(exe, 0, size, info.data())) {
+                struct Lang { WORD lang, cp; }* langs = nullptr;
+                UINT len = 0;
+                if (VerQueryValueW(info.data(), L"\\VarFileInfo\\Translation", (void**)&langs, &len) && len >= sizeof(Lang)) {
+                    for (const wchar_t* key : { L"FileDescription", L"ProductName" }) {
+                        wchar_t q[96];
+                        swprintf(q, 96, L"\\StringFileInfo\\%04x%04x\\%ls", langs[0].lang, langs[0].cp, key);
+                        wchar_t* v = nullptr;
+                        UINT vl = 0;
+                        if (VerQueryValueW(info.data(), q, (void**)&v, &vl) && v && vl > 1) {
+                            wchar_t tmp[128];
+                            wcsncpy(tmp, v, 127); tmp[127] = 0;
+                            trimSpaces(tmp);
+                            if (!genericName(tmp)) { wcsncpy(out, tmp, cap - 1); out[cap - 1] = 0; return; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (wnd) {
+        wchar_t t[128] = L"";
+        GetWindowTextW(wnd, t, 128);
+        for (const wchar_t* cut : { L" (", L" - ", L" | ", L" \u2014 " }) if (wchar_t* c = wcsstr(t, cut)) *c = 0;
+        trimSpaces(t);
+        if (!genericName(t)) { wcsncpy(out, t, cap - 1); out[cap - 1] = 0; return; }
+    }
+    if (exe[0]) {
+        const wchar_t* base = wcsrchr(exe, L'\\');
+        wchar_t b[128];
+        wcsncpy(b, base ? base + 1 : exe, 127); b[127] = 0;
+        if (wchar_t* dot = wcsrchr(b, L'.')) *dot = 0;
+        for (const wchar_t* tail : { L"-Win64-Shipping", L"-WinGDK-Shipping", L"-Shipping", L"_x64", L".x64", L"_DX12", L"_DX11" })
+            if (wchar_t* c = wcsstr(b, tail)) *c = 0;
+        trimSpaces(b);
+        wcsncpy(out, b, cap - 1); out[cap - 1] = 0;
+    }
+}
+
+struct WndForPid { DWORD pid; HWND found; };
+static BOOL CALLBACK findWndForPid(HWND w, LPARAM l) {
+    auto* f = (WndForPid*)l;
+    DWORD p = 0;
+    GetWindowThreadProcessId(w, &p);
+    if (p == f->pid && IsWindowVisible(w) && !GetWindow(w, GW_OWNER) && GetWindowTextLengthW(w) > 0) { f->found = w; return FALSE; }
+    return TRUE;
+}
+
+static void clipSourceName(wchar_t* out, size_t cap) {
+    out[0] = 0;
+    HWND wnd = GetForegroundWindow();
+    if (!ctl::isFullscreenApp(wnd)) wnd = nullptr;
+    DWORD pid = 0;
+    if (wnd) GetWindowThreadProcessId(wnd, &pid);
+    if (!pid && g_cfg.gamePid) {
+        if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, g_cfg.gamePid)) {
+            if (WaitForSingleObject(p, 0) == WAIT_TIMEOUT) {
+                pid = g_cfg.gamePid;
+                WndForPid f{ pid, nullptr };
+                EnumWindows(findWndForPid, (LPARAM)&f);
+                wnd = f.found;
+            }
+            CloseHandle(p);
+        }
+    }
+    if (!pid) {
+        HWND any = nullptr;
+        EnumWindows(ctl::findFullscreenProc, (LPARAM)&any);
+        if (any) { wnd = any; GetWindowThreadProcessId(any, &pid); }
+    }
+    if (pid && pid != GetCurrentProcessId()) appName(pid, wnd, out, cap);
+    // safe as a file name: no \ / : * ? " < > | or control characters, at most 40 characters
+    size_t j = 0;
+    bool space = false;
+    for (size_t i = 0; out[i] && j < 40; i++) {
+        wchar_t c = out[i];
+        if (c < 32 || wcschr(L"\\/:*?\"<>|", c)) c = L' ';
+        if (c == L' ') { if (space || j == 0) continue; space = true; } else space = false;
+        out[j++] = c;
+    }
+    out[j] = 0;
+    trimSpaces(out);
+    if (!out[0]) wcsncpy(out, L"Desktop", cap);
+}
+
 // Writes the last g_cfg.clip seconds from the replay ring to a faststart MP4. No re-encode: packets are copied as they are.
 static void saveClip() {
     const int64_t t0 = qpc();
@@ -1180,10 +1306,15 @@ static void saveClip() {
             if (d >= 0) g_mp4.tr[t].emptyMs = (uint32_t)(d / 10000);
             else g_mp4.tr[t].skipSamples = (uint32_t)((-d) * Mp4Mux::AUDIO_RATE / 10000000);
         }
-        have = g_mp4.tr[0].n > 0;
+        have = g_mp4.tr[0].n >= (uint32_t)g_cfg.fps;        // at least one second of picture
     }
     LeaveCriticalSection(&g_replayLock);
-    if (!have) { logf("  [save] nothing in the buffer yet - try again in a second\n"); saveFeedback(false, L"Nothing recorded yet. Try again in a second."); a_clipsFailed++; return; }
+    if (!have) {
+        logf("  [save] less than a second in the buffer yet - try again in a moment\n");
+        saveFeedback(false, L"The buffer just started. Try again in a second.");
+        a_clipsFailed++;
+        return;
+    }
 
     uint32_t moovLen = g_mp4.moovLength(g_ps);
     const uint64_t dataStart = (uint64_t)Mp4Mux::FTYP_LEN + moovLen + Mp4Mux::MDAT_HDR_LEN;
@@ -1191,8 +1322,13 @@ static void saveClip() {
 
     SYSTEMTIME now; GetLocalTime(&now);
     wchar_t path[MAX_PATH];
-    swprintf(path, MAX_PATH, L"%ls\\Papyrus-clip-%04d%02d%02d-%02d%02d%02d.mp4", g_outDir,
+    wchar_t source[64];
+    clipSourceName(source, 64);
+    swprintf(path, MAX_PATH, L"%ls\\%ls %04d-%02d-%02d %02d-%02d-%02d.mp4", g_outDir, source,
              now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+    for (int n = 2; GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES && n < 100; n++)   // two saves in the same second
+        swprintf(path, MAX_PATH, L"%ls\\%ls %04d-%02d-%02d %02d-%02d-%02d (%d).mp4", g_outDir, source,
+                 now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, n);
     HANDLE f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logf("  [save] could not create %ls (Windows error %lu)\n", path, GetLastError()); saveFeedback(false, L"Could not create the file in Videos\\Papyrus."); a_clipsFailed++; return; }
 

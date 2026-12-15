@@ -39,7 +39,10 @@ public sealed partial class ClipsPage : Page
         public FontIcon Check = null!;
         public bool ThumbLoaded;
         public string Duration = "";
+        public string Game = "";
     }
+
+    private const string AllGames = "All games";
 
     private static readonly SolidColorBrush Amber = new(Windows.UI.Color.FromArgb(255, 0xF2, 0xB5, 0x44));
     private static readonly SolidColorBrush Ink = new(Windows.UI.Color.FromArgb(255, 0x0B, 0x09, 0x06));
@@ -59,6 +62,9 @@ public sealed partial class ClipsPage : Page
     private int _generation;
     private bool _syncing, _syncAgain;
     private string? _bringIntoView;
+    private List<Card> _all = new();                       // every clip, newest first; the grid shows the filtered part
+    private string _game = AllGames;
+    private bool _fillingGames;
 
     private bool Selecting => _selected.Count > 0;
 
@@ -213,19 +219,9 @@ public sealed partial class ClipsPage : Page
                 }
                 foreach (var stale in _firstSeen.Keys.Where(k => !present.Contains(k)).ToList()) _firstSeen.Remove(stale);
 
-                // Newest first. Move only what changed, so cards that stay keep their thumbnail and any running preview.
-                for (int i = 0; i < order.Count; i++)
-                {
-                    var b = order[i].Button;
-                    if (i < Cards.Children.Count && ReferenceEquals(Cards.Children[i], b)) continue;
-                    int at = Cards.Children.IndexOf(b);
-                    if (at >= 0) Cards.Children.RemoveAt(at);
-                    Cards.Children.Insert(i, b);
-                }
-                while (Cards.Children.Count > order.Count) Cards.Children.RemoveAt(Cards.Children.Count - 1);
-
+                _all = order;
+                var shown = Arrange();
                 EmptyText.Visibility = order.Count == 0 && !waiting ? Visibility.Visible : Visibility.Collapsed;
-                UpdateSelectionLook();
 
                 if (_bringIntoView != null && _cards.TryGetValue(_bringIntoView, out var target))
                 {
@@ -239,11 +235,60 @@ public sealed partial class ClipsPage : Page
                     _syncTimer.Start();
                 }
 
-                await LoadThumbnailsAsync(order, generation);
+                await LoadThumbnailsAsync(shown, generation);
             }
             while (_syncAgain);
         }
         finally { _syncing = false; }
+    }
+
+    /// <summary>
+    /// Puts the clips of the chosen game in the grid, newest first, and refreshes the game list.
+    /// Only what changed is moved, so cards that stay keep their thumbnail and any running preview.
+    /// </summary>
+    private List<Card> Arrange()
+    {
+        // the game list: most recently recorded first
+        var games = _all.Select(c => c.Game).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (_game != AllGames && !games.Contains(_game, StringComparer.OrdinalIgnoreCase)) _game = AllGames;
+        _fillingGames = true;
+        var wanted = new List<string> { AllGames };
+        wanted.AddRange(games);
+        if (!GameBox.Items.Cast<string>().SequenceEqual(wanted))
+        {
+            GameBox.Items.Clear();
+            foreach (var g in wanted) GameBox.Items.Add(g);
+        }
+        GameBox.SelectedItem = GameBox.Items.Cast<string>().FirstOrDefault(g => string.Equals(g, _game, StringComparison.OrdinalIgnoreCase)) ?? AllGames;
+        GameBox.Visibility = games.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        _fillingGames = false;
+
+        var shown = _game == AllGames ? _all : _all.Where(c => string.Equals(c.Game, _game, StringComparison.OrdinalIgnoreCase)).ToList();
+        for (int i = 0; i < shown.Count; i++)
+        {
+            var b = shown[i].Button;
+            if (i < Cards.Children.Count && ReferenceEquals(Cards.Children[i], b)) continue;
+            int at = Cards.Children.IndexOf(b);
+            if (at >= 0) Cards.Children.RemoveAt(at);
+            Cards.Children.Insert(i, b);
+        }
+        while (Cards.Children.Count > shown.Count) Cards.Children.RemoveAt(Cards.Children.Count - 1);
+
+        // a clip that is filtered out cannot stay selected
+        var visible = new HashSet<string>(shown.Select(c => c.Path), StringComparer.OrdinalIgnoreCase);
+        _selected.RemoveWhere(p => !visible.Contains(p));
+        UpdateSelectionLook();
+        return shown;
+    }
+
+    private void GameBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_fillingGames || GameBox.SelectedItem is not string game || game == _game) return;
+        _game = game;
+        _hoverTimer.Stop();
+        StopPreview();
+        var shown = Arrange();
+        _ = LoadThumbnailsAsync(shown, _generation);
     }
 
     /// <summary>Thumbnails and lengths come from Windows; load them one by one so the page appears straight away.</summary>
@@ -285,7 +330,7 @@ public sealed partial class ClipsPage : Page
 
     private Card BuildCard(FileInfo f)
     {
-        var card = new Card { Path = f.FullName, Written = f.LastWriteTime, Size = f.Length };
+        var card = new Card { Path = f.FullName, Written = f.LastWriteTime, Size = f.Length, Game = ClipGames.Of(f.FullName) };
 
         card.Thumb = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         card.PreviewHost = new Grid { Height = 180, Background = new SolidColorBrush(Colors.Black), CornerRadius = new CornerRadius(6) };
@@ -364,7 +409,7 @@ public sealed partial class ClipsPage : Page
 
     private void SelectAll()
     {
-        foreach (var path in _cards.Keys) _selected.Add(path);
+        foreach (var b in Cards.Children.OfType<Button>()) if (b.Tag is Card c) _selected.Add(c.Path);
         UpdateSelectionLook();
     }
 
@@ -478,8 +523,8 @@ public sealed partial class ClipsPage : Page
         {
             await Task.Delay(150);
             File.Move(oldPath, newPath);
-            _selected.Remove(oldPath);
-            _selected.Add(newPath);
+            ClipGames.Carry(oldPath, newPath);              // keeps its place under its game
+            _selected.Clear();                              // done with it: back to normal clicking
             await SyncAsync();
         }
         catch (Exception ex)
@@ -497,6 +542,7 @@ public sealed partial class ClipsPage : Page
             try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{paths[0]}\"") { UseShellExecute = true }); }
             catch (Exception ex) { App.Window?.ShowStatus(ex.Message, true); }
         }
+        ClearSelection();
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
