@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Papyrus.Controls.RecorderPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Border Style="{StaticResource CardBorderStyle}" Padding="16">
+        <Grid RowSpacing="14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Start / stop clipping and what the recorder is doing -->
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="StartButton" MinWidth="180" Height="44" Click="StartButton_Click" Style="{StaticResource AccentButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <FontIcon x:Name="StartIcon" Glyph="&#xE768;" FontSize="14" />
+                        <TextBlock x:Name="StartText" Text="Start clipping" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock x:Name="StateText" Text="Clipping is off" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="StatusText" Style="{StaticResource CaptionStyle}" />
+                </StackPanel>
+                <Button x:Name="SaveNowButton" Grid.Column="2" Content="Save clip now" Click="SaveNow_Click" VerticalAlignment="Center" />
+            </Grid>
+
+            <!-- How to record -->
+            <Grid Grid.Row="1" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MinWidth="150" />
+                    <ColumnDefinition Width="*" MinWidth="150" />
+                    <ColumnDefinition Width="*" MinWidth="110" />
+                    <ColumnDefinition Width="*" MinWidth="110" />
+                    <ColumnDefinition Width="*" MinWidth="110" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="ModeBox" Header="Record" HorizontalAlignment="Stretch" SelectionChanged="Setting_SelectionChanged">
+                    <ComboBoxItem Content="Fullscreen games only" />
+                    <ComboBoxItem Content="Whole screen" />
+                </ComboBox>
+                <StackPanel Grid.Column="1" Spacing="8">
+                    <TextBlock Text="Save hotkey" />
+                    <Button x:Name="HotkeyButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            Click="HotkeyButton_Click" KeyDown="HotkeyButton_KeyDown" LostFocus="HotkeyButton_LostFocus"
+                            ToolTipService.ToolTip="Click, then press the key or keys you want. Esc cancels." />
+                </StackPanel>
+                <ComboBox x:Name="LengthBox" Grid.Column="2" Header="Clip length" HorizontalAlignment="Stretch" SelectionChanged="Setting_SelectionChanged">
+                    <ComboBoxItem Content="15 seconds" Tag="15" />
+                    <ComboBoxItem Content="30 seconds" Tag="30" />
+                    <ComboBoxItem Content="1 minute" Tag="60" />
+                    <ComboBoxItem Content="1.5 minutes" Tag="90" />
+                    <ComboBoxItem Content="2 minutes" Tag="120" />
+                </ComboBox>
+                <ComboBox x:Name="QualityBox" Grid.Column="3" Header="Quality" HorizontalAlignment="Stretch" SelectionChanged="Setting_SelectionChanged">
+                    <ComboBoxItem Content="4K (2160p)" Tag="2160" />
+                    <ComboBoxItem Content="1440p" Tag="1440" />
+                    <ComboBoxItem Content="1080p" Tag="1080" />
+                    <ComboBoxItem Content="720p" Tag="720" />
+                    <ComboBoxItem Content="480p" Tag="480" />
+                </ComboBox>
+                <ComboBox x:Name="FpsBox" Grid.Column="4" Header="Frame rate" HorizontalAlignment="Stretch" SelectionChanged="Setting_SelectionChanged">
+                    <ComboBoxItem Content="120 fps" Tag="120" />
+                    <ComboBoxItem Content="60 fps" Tag="60" />
+                    <ComboBoxItem Content="30 fps" Tag="30" />
+                </ComboBox>
+            </Grid>
+
+            <TextBlock x:Name="EstimateText" Grid.Row="2" Style="{StaticResource CaptionStyle}" />
+        </Grid>
+    </Border>
+</UserControl>

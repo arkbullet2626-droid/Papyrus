@@ -148,6 +148,7 @@ struct Settings {
     bool     editMix     = false;      // --mix: blend the kept sound tracks into one
     edit::TrackEdit edits[4];
     DWORD    gamePid     = 0;       // worker: process whose sound becomes the "Game" track
+    HWND     window      = nullptr; // worker: record only this window (the fullscreen game) instead of the whole monitor
     bool     mic         = false;   // also record the default microphone as its own track
     bool     noAudio     = false;
     bool     noHotkey    = false;   // worker: the control window owns the hotkey
@@ -418,6 +419,8 @@ typedef HRESULT (WINAPI *WindowsCreateStringReference_t)(PCWSTR, UINT32, HSTRING
 typedef HRESULT (WINAPI *CreateDirect3D11DeviceFromDXGIDevice_t)(IDXGIDevice*, IInspectable**);
 
 static wgc::IGraphicsCaptureItem*        g_item = nullptr;
+static IInspectable*                     g_rtDevice = nullptr;
+static wgc::SizeInt32                    g_poolSize{};
 static wgc::IDirect3D11CaptureFramePool* g_pool = nullptr;
 static wgc::IGraphicsCaptureSession*     g_session = nullptr;
 static bool g_borderOff = false, g_minIntervalSet = false;
@@ -446,15 +449,23 @@ static void startCapture() {
     HRESULT hr = roInit(1 /* multithreaded */);
     if (FAILED(hr) && hr != (HRESULT)0x80010106L /* RPC_E_CHANGED_MODE */) hrcheck(hr, "RoInitialize");
 
-    // GraphicsCaptureItem for the monitor
+    // GraphicsCaptureItem: the game's own window in fullscreen-games mode (nothing else on screen can get into the
+    // clip, even when you tab out), or the whole monitor in whole-screen mode
     auto interop = (wgc::IGraphicsCaptureItemInterop*)activationFactory(roGet, mkStr,
                         L"Windows.Graphics.Capture.GraphicsCaptureItem", wgc::IID_IGraphicsCaptureItemInterop);
-    hr = interop->CreateForMonitor(g_monitor, wgc::IID_IGraphicsCaptureItem, (void**)&g_item);
-    if (FAILED(hr)) fatal("Could not start capturing this monitor (0x%08lX)", (unsigned long)hr);
+    if (g_cfg.window) {
+        hr = interop->CreateForWindow(g_cfg.window, wgc::IID_IGraphicsCaptureItem, (void**)&g_item);
+        if (FAILED(hr)) fatal("Could not start capturing the game window (0x%08lX)", (unsigned long)hr);
+    } else {
+        hr = interop->CreateForMonitor(g_monitor, wgc::IID_IGraphicsCaptureItem, (void**)&g_item);
+        if (FAILED(hr)) fatal("Could not start capturing this monitor (0x%08lX)", (unsigned long)hr);
+    }
     interop->Release();
     wgc::SizeInt32 size{};
     hrcheck(g_item->get_Size(&size), "GraphicsCaptureItem.Size");
+    if (size.Width < 2 || size.Height < 2) fatal("The game window has no size yet (%dx%d)", size.Width, size.Height);
     g_srcW = (uint32_t)size.Width;  g_srcH = (uint32_t)size.Height;
+    g_poolSize = size;
     papyrusEncodeSize(g_srcW, g_srcH, (uint32_t)g_cfg.height, &g_encW, &g_encH);    // downscale on the GPU, never upscale
 
     // Wrap our D3D11 device for WinRT
@@ -473,7 +484,7 @@ static void startCapture() {
     hrcheck(statics->CreateFreeThreaded(rtDevice, wgc::PixelFormat_B8G8R8A8UIntNormalized, 4, size, &g_pool),
             "Direct3D11CaptureFramePool.CreateFreeThreaded");
     statics->Release();
-    rtDevice->Release();
+    g_rtDevice = rtDevice;                                  // kept: the pool is recreated if the game window changes size
     hrcheck(g_pool->CreateCaptureSession(g_item, &g_session), "CreateCaptureSession");
 
     // Optional features - each one is feature-detected by asking for its interface; missing = skip, never crash
@@ -728,11 +739,12 @@ static DWORD WINAPI captureThread(void*) {
     // Wait for the very first frame so the clock starts on real content
     wgc::IDirect3D11CaptureFrame* held = nullptr;
     ID3D11VideoProcessorInputView* heldView = nullptr;
+    RECT srcRect{ 0, 0, (LONG)g_srcW, (LONG)g_srcH };
     const int64_t waitStart = qpc();
     while (!held && !g_stop.load()) {
         g_pool->TryGetNextFrame(&held);
         if (held) break;
-        if (qpcMs(qpc() - waitStart) > 2000.0)
+        if (!g_cfg.window && qpcMs(qpc() - waitStart) > 2000.0)     // a game that is minimised sends nothing: just wait
             fatal("Windows Graphics Capture delivered no frame for 2 seconds. (The DXGI Desktop Duplication fallback "
                   "is planned for a later milestone - please report this.)");
         Sleep(1);
@@ -745,7 +757,26 @@ static DWORD WINAPI captureThread(void*) {
         ID3D11Texture2D* tex = nullptr;
         hrcheck(acc->GetInterface(__uuidof(ID3D11Texture2D), (void**)&tex), "Get frame texture");
         heldView = inputViewFor(tex);
+        D3D11_TEXTURE2D_DESC td{};
+        tex->GetDesc(&td);
         tex->Release(); acc->Release(); surf->Release();
+        // A game window can change size (resolution change). Use only the part of the texture with picture in it,
+        // scaled to the clip's size, and resize the frame pool so the next frames fit.
+        wgc::SizeInt32 cs{};
+        if (SUCCEEDED(held->get_ContentSize(&cs)) && cs.Width > 0 && cs.Height > 0) {
+            if (cs.Width != g_poolSize.Width || cs.Height != g_poolSize.Height) {
+                if (SUCCEEDED(g_pool->Recreate(g_rtDevice, wgc::PixelFormat_B8G8R8A8UIntNormalized, 4, cs))) {
+                    logf("  [capture] game window is now %dx%d\n", cs.Width, cs.Height);
+                    g_poolSize = cs;
+                }
+            }
+            const LONG w = cs.Width < (INT32)td.Width ? cs.Width : (LONG)td.Width;
+            const LONG h = cs.Height < (INT32)td.Height ? cs.Height : (LONG)td.Height;
+            if (w != srcRect.right || h != srcRect.bottom) {
+                srcRect = RECT{ 0, 0, w, h };
+                g_vctx->VideoProcessorSetStreamSourceRect(g_vp, 0, TRUE, &srcRect);
+            }
+        }
     };
     if (held) bindHeld();
 
@@ -1243,8 +1274,8 @@ static BOOL CALLBACK findWndForPid(HWND w, LPARAM l) {
 
 static void clipSourceName(wchar_t* out, size_t cap) {
     out[0] = 0;
-    HWND wnd = GetForegroundWindow();
-    if (!ctl::isFullscreenApp(wnd)) wnd = nullptr;
+    HWND wnd = (g_cfg.window && IsWindow(g_cfg.window)) ? g_cfg.window : GetForegroundWindow();
+    if (wnd != g_cfg.window && !ctl::isFullscreenApp(wnd)) wnd = nullptr;
     DWORD pid = 0;
     if (wnd) GetWindowThreadProcessId(wnd, &pid);
     if (!pid && g_cfg.gamePid) {
@@ -1551,6 +1582,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (is(L"--tray")) g_cfg.tray = true;
         else if (is(L"--no-hotkey")) g_cfg.noHotkey = true;
         else if (is(L"--game-pid")) g_cfg.gamePid = (DWORD)num(1, 0x7fffffff);
+        else if (is(L"--window") && i + 1 < argc) g_cfg.window = (HWND)(uintptr_t)wcstoull(argv[++i], nullptr, 10);
         else if (is(L"--mic")) g_cfg.mic = true;
         else if (is(L"--no-audio")) g_cfg.noAudio = true;
         else if (is(L"--info") && i + 1 < argc) wcsncpy(g_cfg.infoIn, argv[++i], MAX_PATH - 1);
@@ -1674,6 +1706,10 @@ int wmain(int argc, wchar_t** argv) {
     if (g_cfg.list) { pauseIfAsked(); return 0; }
     g_monitor = g_cfg.monitor < 0 ? MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY) : me.found;
     if (!g_monitor) fatal("Monitor %d does not exist. Run with --list to see the monitors.", g_cfg.monitor);
+    if (g_cfg.window) {
+        if (!IsWindow(g_cfg.window)) fatal("The game window has already closed.");
+        g_monitor = MonitorFromWindow(g_cfg.window, MONITOR_DEFAULTTOPRIMARY);     // for the "Clip saved" pop-up
+    }
 
     SetConsoleCtrlHandler(ctrlHandler, TRUE);
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);

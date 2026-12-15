@@ -15,7 +15,7 @@ public sealed class RecorderSettings
     public int ClipSeconds = 30;
     public int Fps = 120;
     public int QualityHeight = 2160;
-    public int CaptureMode;              // 0 = fullscreen apps and games only, 1 = whole screen
+    public int CaptureMode;              // 0 = fullscreen games only (just the game window), 1 = whole screen
     public bool Microphone;
 }
 

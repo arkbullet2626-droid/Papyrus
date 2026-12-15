@@ -84,7 +84,7 @@ public sealed partial class ClipsPage : Page
     private void AddShortcut(VirtualKey key, VirtualKeyModifiers mods, Func<bool> action)
     {
         var accel = new KeyboardAccelerator { Key = key, Modifiers = mods };
-        accel.Invoked += (_, args) => args.Handled = action();
+        accel.Invoked += (_, args) => args.Handled = !Recorder.IsCapturingHotkey && action();   // keys meant for the hotkey box
         KeyboardAccelerators.Add(accel);
     }
 

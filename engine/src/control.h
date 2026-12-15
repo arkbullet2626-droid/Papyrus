@@ -15,6 +15,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include "tier.h"
+#include "notify.h"
 #include <cstdio>
 #include <cwchar>
 
@@ -37,7 +38,8 @@ static UINT s_vk = VK_F9, s_mods = MOD_CONTROL | MOD_SHIFT;
 static int  s_clip = 30, s_fps = 120, s_height = 2160;
 static bool s_mic = false;              // record the microphone as its own track
 static DWORD g_workerPid;               // the game process the running recorder is following (0 = none)
-static int  s_mode = 0;                 // 0 = fullscreen apps and games only, 1 = whole screen
+static HWND  g_workerWnd;               // the game window it records (fullscreen-games mode)
+static int  s_mode = 0;                 // 0 = fullscreen games only (records just the game window), 1 = whole screen
 static bool g_armed, g_paused;          // armed = the user switched the buffer on; the recorder may still be waiting
 static ULONGLONG g_pausedSince;
 static HANDLE g_evPause;
@@ -174,7 +176,7 @@ static void setTray(DWORD action) {
     if (action == NIM_MODIFY && state == g_trayState) return;
     g_trayState = state;
     g_nid.hIcon = state == 2 ? g_icoOn : state == 1 ? g_icoWait : g_icoOff;
-    swprintf(g_nid.szTip, 128, L"Papyrus - replay buffer %ls", state == 2 ? L"ON, recording" : state == 1 ? L"ON, waiting for a fullscreen app" : L"OFF");
+    swprintf(g_nid.szTip, 128, L"Papyrus - replay buffer %ls", state == 2 ? L"ON, recording" : state == 1 ? L"ON, waiting for a fullscreen game" : L"OFF");
     g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
     Shell_NotifyIconW(action, &g_nid);
 }
@@ -217,8 +219,8 @@ static void refreshStatus() {
     clipName(len, 32);
     if (g_hotkeyOk) swprintf(save, 200, L"Press %ls to save the last %ls.", hk, len);
     else swprintf(save, 200, L"Another program already uses %ls - pick a different hotkey below, or use Save clip now.", hk);
-    if (!workerOn()) swprintf(t, 400, L"Waiting for a fullscreen app or game. Nothing is being recorded until one is running.");
-    else if (g_paused) swprintf(t, 400, L"Paused - the fullscreen app has closed. What was recorded is still in the buffer for 5 minutes. %ls", save);
+    if (!workerOn()) swprintf(t, 400, L"Waiting for a fullscreen game. Nothing is recorded until one is open.");
+    else if (g_paused) swprintf(t, 400, L"Waiting for a fullscreen game. The game has closed, so nothing is recorded and clips cannot be saved until one is open.");
     else swprintf(t, 400, L"%ls %ls", g_workerLine[0] ? g_workerLine : L"Starting...", save);
     updateUi(t);
 }
@@ -236,8 +238,44 @@ static bool coversMainMonitor(HWND w) {
     return r.left <= mi.rcMonitor.left && r.top <= mi.rcMonitor.top && r.right >= mi.rcMonitor.right && r.bottom >= mi.rcMonitor.bottom;
 }
 
-// A real application window that fills the main monitor and has no title bar: a game (fullscreen or borderless)
-// or an app in fullscreen mode. Overlays, the desktop and hidden windows do not count.
+// Programs that go fullscreen but are not games: browsers (fullscreen video), media players, launchers, chat,
+// office and creative apps. Their fullscreen windows never start or count as a game.
+static bool isNonGame(HWND w) {
+    static const wchar_t* const names[] = {
+        L"chrome.exe", L"msedge.exe", L"firefox.exe", L"opera.exe", L"opera_gx.exe", L"brave.exe", L"vivaldi.exe", L"arc.exe",
+        L"iexplore.exe", L"librewolf.exe", L"waterfox.exe", L"zen.exe", L"msedgewebview2.exe",
+        L"explorer.exe", L"applicationframehost.exe", L"systemsettings.exe", L"searchhost.exe", L"startmenuexperiencehost.exe",
+        L"shellexperiencehost.exe", L"lockapp.exe", L"textinputhost.exe", L"screenclippinghost.exe", L"snippingtool.exe",
+        L"vlc.exe", L"mpc-hc64.exe", L"mpc-hc.exe", L"mpc-be64.exe", L"mpc-be.exe", L"potplayermini64.exe", L"potplayermini.exe",
+        L"wmplayer.exe", L"microsoft.media.player.exe", L"video.ui.exe", L"photos.exe", L"microsoft.photos.exe", L"mpv.exe",
+        L"spotify.exe", L"discord.exe", L"discordptb.exe", L"discordcanary.exe", L"slack.exe", L"teams.exe", L"ms-teams.exe",
+        L"zoom.exe", L"whatsapp.exe", L"telegram.exe", L"netflix.exe", L"plex.exe", L"kodi.exe",
+        L"powerpnt.exe", L"winword.exe", L"excel.exe", L"onenote.exe", L"outlook.exe", L"acrobat.exe", L"acrord32.exe",
+        L"code.exe", L"devenv.exe", L"notion.exe", L"obsidian.exe", L"claude.exe", L"chatgpt.exe",
+        L"obs64.exe", L"obs32.exe", L"papyrus.exe", L"papyrus-engine.exe", L"streamlabs obs.exe", L"medal.exe",
+        L"steamwebhelper.exe", L"epicgameslauncher.exe", L"battle.net.exe", L"riotclientux.exe", L"eadesktop.exe",
+        L"ubisoftconnect.exe", L"galaxyclient.exe", L"xboxpcapp.exe", L"gamebar.exe", L"nvidia overlay.exe", L"nvidia app.exe",
+        L"mstsc.exe", L"vmware.exe", L"vmconnect.exe", L"virtualboxvm.exe", L"parsecd.exe", L"moonlight.exe",
+        L"photoshop.exe", L"premiere pro.exe", L"afterfx.exe", L"resolve.exe", L"blender.exe", L"figma.exe",
+    };
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    wchar_t path[MAX_PATH] = L"";
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        DWORD n = MAX_PATH;
+        if (!QueryFullProcessImageNameW(p, 0, path, &n)) path[0] = 0;
+        CloseHandle(p);
+    }
+    if (!path[0]) return false;
+    const wchar_t* exe = wcsrchr(path, L'\\');
+    exe = exe ? exe + 1 : path;
+    if (wcslen(exe) > 4 && !_wcsicmp(exe + wcslen(exe) - 4, L".scr")) return true;                       // screen savers
+    for (const wchar_t* n : names) if (!_wcsicmp(exe, n)) return true;
+    return false;
+}
+
+// A real game window that fills the main monitor and has no title bar (fullscreen or borderless).
+// Overlays, the desktop, hidden windows and fullscreen non-game programs (see isNonGame) do not count.
 static bool isFullscreenApp(HWND w) {
     if (!w || w == g_wnd || !IsWindowVisible(w) || IsIconic(w)) return false;
     const LONG ex = GetWindowLongW(w, GWL_EXSTYLE);
@@ -250,7 +288,7 @@ static bool isFullscreenApp(HWND w) {
     BOOL cloaked = FALSE;
     if (SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) return false;
     if (GetWindowTextLengthW(w) == 0) return false;
-    return coversMainMonitor(w);
+    return coversMainMonitor(w) && !isNonGame(w);
 }
 
 static BOOL CALLBACK findFullscreenProc(HWND w, LPARAM out) {
@@ -284,11 +322,16 @@ static bool startWorker() {
     DeleteFileW(g_stat);
     // In fullscreen-only mode the game's own sound goes on a separate track from everything else.
     g_workerPid = 0;
-    if (s_mode == 0 && g_appWnd) GetWindowThreadProcessId(g_appWnd, &g_workerPid);
-    wchar_t cmd[MAX_PATH + 220], extra[80] = L"";
-    if (g_workerPid) swprintf(extra, 80, L" --game-pid %lu", g_workerPid);
+    g_workerWnd = nullptr;
+    if (s_mode == 0) {
+        if (!g_appWnd) return false;                       // fullscreen-games mode never records without a game
+        g_workerWnd = g_appWnd;
+        GetWindowThreadProcessId(g_appWnd, &g_workerPid);
+    }
+    wchar_t cmd[MAX_PATH + 260], extra[120] = L"";
+    if (g_workerPid) swprintf(extra, 120, L" --game-pid %lu --window %llu", g_workerPid, (unsigned long long)(uintptr_t)g_workerWnd);
     if (s_mic) wcscat(extra, L" --mic");
-    swprintf(cmd, MAX_PATH + 220, L"\"%ls\" --replay --child --no-hotkey --parent %lu --clip %d --fps %d --height %d%ls", g_exe,
+    swprintf(cmd, MAX_PATH + 260, L"\"%ls\" --replay --child --no-hotkey --parent %lu --clip %d --fps %d --height %d%ls", g_exe,
              GetCurrentProcessId(), s_clip, s_fps, s_height, extra);
     STARTUPINFOW si{};
     si.cb = sizeof si;
@@ -321,19 +364,30 @@ static void evaluate() {
     if (!g_armed) { stopWorker(); refreshStatus(); return; }
     const bool want = s_mode == 1 || fullscreenAppRunning();
     if (want) {
-        if (!workerOn()) { if (!startWorker()) return; }
-        else if (g_paused) {
-            // A different game than the one the recorder was following: restart so its sound is picked up.
-            DWORD pid = 0;
-            if (s_mode == 0 && g_appWnd) GetWindowThreadProcessId(g_appWnd, &pid);
-            if (s_mode == 0 && pid != g_workerPid) { stopWorker(); if (!startWorker()) return; }
-            else { ResetEvent(g_evPause); g_paused = false; }
-        }
+        if (!workerOn()) { if (!startWorker()) { refreshStatus(); return; } }
+        else if (s_mode == 0) {
+            // The recorder captures one game window. If that window is gone (game closed, or it made a new window)
+            // and another game window is up, restart on the new one so its picture and sound are recorded.
+            const bool oldOk = g_workerWnd && IsWindow(g_workerWnd) && (IsIconic(g_workerWnd) || isFullscreenApp(g_workerWnd));
+            if (!oldOk && g_appWnd && g_appWnd != g_workerWnd) { stopWorker(); if (!startWorker()) { refreshStatus(); return; } }
+            else if (g_paused) { ResetEvent(g_evPause); g_paused = false; }
+        } else if (g_paused) { ResetEvent(g_evPause); g_paused = false; }
     } else if (workerOn()) {
         if (!g_paused) { SetEvent(g_evPause); g_paused = true; g_pausedSince = GetTickCount64(); }
         else if (GetTickCount64() - g_pausedSince > PAUSE_STOP_AFTER_MS) stopWorker();
     }
     refreshStatus();
+}
+
+// Save hotkey / "Save clip now": only while the recorder is actually recording. In fullscreen-games mode with no
+// game open there is nothing to save, and the pop-up (or a low beep) says so.
+static void requestSave() {
+    if (workerOn() && !g_paused) { SetEvent(g_evSave); return; }
+    if (!g_armed) return;
+    const int mode = (int)GetPrivateProfileIntW(L"papyrus", L"save_notify", 3, g_ini);
+    const bool shown = (mode & 2) && note::show(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), L"Clip not saved",
+                                               L"No fullscreen game is open.", true);
+    if ((mode & 1) || ((mode & 2) && !shown)) Beep(300, 150);
 }
 
 static void arm(bool on) {
@@ -414,7 +468,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_HOTKEY:
     case WM_CTL_SAVE:
-        if (workerOn()) SetEvent(g_evSave);
+        requestSave();
         return 0;
     case WM_CTL_ARM:
         arm(wp != 0);
@@ -462,7 +516,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         switch (LOWORD(wp)) {
         case IDC_TOGGLE: arm(!g_armed); return 0;
         case IDC_ALWAYS: setAlwaysOn(!g_alwaysOn); updateUi(nullptr); return 0;
-        case IDC_SAVE:   if (workerOn()) SetEvent(g_evSave); return 0;
+        case IDC_SAVE:   requestSave(); return 0;
         case IDC_OPEN:   showWindow(); return 0;
         case IDM_FOLDER: ShellExecuteW(nullptr, L"open", g_out, nullptr, nullptr, SW_SHOWNORMAL); return 0;
         case IDM_SHOW:   showWindow(); return 0;
@@ -583,7 +637,7 @@ static int run(bool startHidden, const wchar_t* outDir, const wchar_t* dataDir, 
 
     mk(L"STATIC", L"Record", 0, 20, 180, 150, 22, 0, g_font);
     g_mode = mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 180, 176, 240, 220, IDC_MODE, g_font);
-    SendMessageW(g_mode, CB_ADDSTRING, 0, (LPARAM)L"Fullscreen apps and games only");
+    SendMessageW(g_mode, CB_ADDSTRING, 0, (LPARAM)L"Fullscreen games only");
     SendMessageW(g_mode, CB_ADDSTRING, 0, (LPARAM)L"Whole screen (desktop too)");
     SendMessageW(g_mode, CB_SETCURSEL, s_mode, 0);
     mk(L"STATIC", L"Save hotkey", 0, 20, 214, 150, 22, 0, g_font);
