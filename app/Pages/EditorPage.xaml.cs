@@ -360,14 +360,19 @@ internal static class RecycleBin
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
 
-    public static bool Send(string path)
+    public static bool Send(string path) => SendMany(new[] { path });
+
+    /// <summary>Moves several files to the Recycle Bin in one go.</summary>
+    public static bool SendMany(IEnumerable<string> paths)
     {
+        string from = string.Concat(paths.Select(p => p + "\0")) + "\0";
+        if (from.Length <= 1) return true;
         const uint FO_DELETE = 3;
         const ushort FOF_SILENT = 0x0004, FOF_NOCONFIRMATION = 0x0010, FOF_ALLOWUNDO = 0x0040, FOF_NOERRORUI = 0x0400;
         var op = new SHFILEOPSTRUCT
         {
             wFunc = FO_DELETE,
-            pFrom = path + "\0\0",
+            pFrom = from,
             fFlags = (ushort)(FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI),
         };
         return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted;

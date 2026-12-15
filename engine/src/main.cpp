@@ -37,6 +37,7 @@
 #include "audio.h"
 #include "edit.h"
 #include "control.h"
+#include "notify.h"
 #include "../../third_party/nv-codec-headers/nvEncodeAPI.h"
 
 #ifndef PAPYRUS_VER
@@ -213,6 +214,7 @@ static HANDLE           g_evPause = nullptr;    // worker: set by the control wi
 static std::atomic<bool>     g_saveQuit{false};
 static std::atomic<uint64_t> a_clipsSaved{0}, a_clipsFailed{0};
 static wchar_t          g_outDir[MAX_PATH] = L"";
+static wchar_t          g_settingsIni[MAX_PATH] = L"";   // shared with the tray program and the app
 static uint8_t*         g_scratch = nullptr;
 enum { SCRATCH_BYTES = 1 << 20 };
 static HANDLE   g_file = INVALID_HANDLE_VALUE;
@@ -1136,6 +1138,20 @@ static void audioPacket(int track, const uint8_t* data, uint32_t size, int64_t t
     LeaveCriticalSection(&g_replayLock);
 }
 
+// What to do when a clip is saved (settings.ini [papyrus] save_notify, read at every save so changes apply at once):
+// 0 = nothing, 1 = sound only, 2 = pop-up only, 3 = pop-up and sound (default).
+static int saveNotifyMode() {
+    if (!g_settingsIni[0]) return 3;
+    const int m = (int)GetPrivateProfileIntW(L"papyrus", L"save_notify", 3, g_settingsIni);
+    return (m >= 0 && m <= 3) ? m : 3;
+}
+
+static void saveFeedback(bool ok, const wchar_t* detail) {
+    const int mode = saveNotifyMode();
+    const bool shown = (mode & 2) && note::show(g_monitor, ok ? L"Clip saved" : L"Clip not saved", detail, !ok);
+    if ((mode & 1) || ((mode & 2) && !shown)) Beep(ok ? 1200 : 300, ok ? 80 : 150);   // no pop-up possible: beep instead
+}
+
 // Writes the last g_cfg.clip seconds from the replay ring to a faststart MP4. No re-encode: packets are copied as they are.
 static void saveClip() {
     const int64_t t0 = qpc();
@@ -1167,7 +1183,7 @@ static void saveClip() {
         have = g_mp4.tr[0].n > 0;
     }
     LeaveCriticalSection(&g_replayLock);
-    if (!have) { logf("  [save] nothing in the buffer yet - try again in a second\n"); Beep(300, 150); a_clipsFailed++; return; }
+    if (!have) { logf("  [save] nothing in the buffer yet - try again in a second\n"); saveFeedback(false, L"Nothing recorded yet. Try again in a second."); a_clipsFailed++; return; }
 
     uint32_t moovLen = g_mp4.moovLength(g_ps);
     const uint64_t dataStart = (uint64_t)Mp4Mux::FTYP_LEN + moovLen + Mp4Mux::MDAT_HDR_LEN;
@@ -1178,7 +1194,7 @@ static void saveClip() {
     swprintf(path, MAX_PATH, L"%ls\\Papyrus-clip-%04d%02d%02d-%02d%02d%02d.mp4", g_outDir,
              now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
     HANDLE f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (f == INVALID_HANDLE_VALUE) { logf("  [save] could not create %ls (Windows error %lu)\n", path, GetLastError()); Beep(300, 150); a_clipsFailed++; return; }
+    if (f == INVALID_HANDLE_VALUE) { logf("  [save] could not create %ls (Windows error %lu)\n", path, GetLastError()); saveFeedback(false, L"Could not create the file in Videos\\Papyrus."); a_clipsFailed++; return; }
 
     bool ok = true;
     DWORD wr = 0;
@@ -1203,7 +1219,7 @@ static void saveClip() {
     if (!ok) {
         DeleteFileW(path);
         logf("  [save] FAILED: %s\n", evicted ? "the disk was too slow and the start of the clip was overwritten" : "could not write the file (disk full?)");
-        Beep(300, 150);
+        saveFeedback(false, evicted ? L"The disk was too slow. Try again." : L"Could not write the file. Is the disk full?");
         a_clipsFailed++;
         return;
     }
@@ -1211,16 +1227,26 @@ static void saveClip() {
     logf("  [save] Clip saved (%02d:%02d, %ux%u @ %d fps, %.1f MB) in %.0f ms -> %ls\n", (int)secs / 60, (int)(secs + 0.5) % 60,
          g_encW, g_encH, g_cfg.fps, (double)(dataStart + dataBytes) / 1048576.0, qpcMs(qpc() - t0), path);
     a_clipsSaved++;
-    Beep(1200, 80);
+    wchar_t detail[128];
+    const int whole = (int)(secs + 0.5);
+    swprintf(detail, 128, L"%d:%02d  \u00b7  %up %d fps  \u00b7  %.0f MB", whole / 60, whole % 60, g_encH, g_cfg.fps,
+             (double)(dataStart + dataBytes) / 1048576.0);
+    saveFeedback(true, detail);
 }
 
 static DWORD WINAPI saveThread(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    // Waits for save requests and, in between, runs the "Clip saved" pop-up's messages (it belongs to this thread).
     for (;;) {
-        WaitForSingleObject(g_evSave, INFINITE);
-        if (g_saveQuit.load()) break;
-        saveClip();
+        const DWORD r = MsgWaitForMultipleObjects(1, &g_evSave, FALSE, INFINITE, QS_ALLINPUT);
+        if (r == WAIT_OBJECT_0) {
+            if (g_saveQuit.load()) break;
+            saveClip();
+        }
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     }
+    note::close();
     return 0;
 }
 
@@ -1454,6 +1480,7 @@ int wmain(int argc, wchar_t** argv) {
     CreateDirectoryW(logDir, nullptr);
     wcscpy(g_outDir, outDir);
     if (!dataDir[0]) wcscpy(dataDir, logDir);
+    swprintf(g_settingsIni, MAX_PATH, L"%ls\\settings.ini", dataDir);
 
     // Clip editor jobs for the Studio app: no window, result in the exit code, any error text in last-edit-error.txt.
     if (g_cfg.infoIn[0] || g_cfg.editIn[0] || g_cfg.peaksIn[0]) {
@@ -1645,7 +1672,7 @@ int wmain(int argc, wchar_t** argv) {
     HANDLE hOutput = CreateThread(nullptr, 0, outputThread, nullptr, 0, nullptr);
     initGpuCounters();
     HANDLE hCapture = CreateThread(nullptr, 0, captureThread, nullptr, 0, nullptr);
-    Beep(880, 120);
+    if (!g_cfg.child || (saveNotifyMode() & 1)) Beep(880, 120);   // buffer started (the hidden worker follows the sound setting)
 
     // Stats loop (this thread does nothing else)
     const int ncpu = (int)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
@@ -1779,7 +1806,7 @@ int wmain(int argc, wchar_t** argv) {
         WaitForSingleObject(hSave, 10000);
         UnregisterHotKey(nullptr, 1);
     }
-    Beep(660, 120);
+    if (!g_cfg.child || (saveNotifyMode() & 1)) Beep(660, 120);
 
     destroyEncoder();
 

@@ -15,21 +15,38 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock Text="Clips" Style="{StaticResource PageTitleStyle}" />
-            <Button Grid.Column="1" Content="Refresh" Click="Refresh_Click" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Content="Open clips folder" Click="OpenFolder_Click" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="Open clips folder" Click="OpenFolder_Click" VerticalAlignment="Center" />
         </Grid>
 
-        <TextBlock x:Name="LocationText" Grid.Row="1" Style="{StaticResource CaptionStyle}" IsTextSelectionEnabled="True" />
+        <!-- Where clips are saved, or (while clips are selected) what you can do with them -->
+        <Grid Grid.Row="1" MinHeight="36">
+            <TextBlock x:Name="LocationText" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" IsTextSelectionEnabled="True" />
+            <Grid x:Name="SelectionBar" Visibility="Collapsed" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SelectionText" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <Button Grid.Column="1" Content="Select all" Click="SelectAll_Click" />
+                <Button x:Name="RenameButton" Grid.Column="2" Content="Rename" Click="Rename_Click" />
+                <Button Grid.Column="3" Content="Show in folder" Click="ShowInFolder_Click" />
+                <Button Grid.Column="4" Content="Delete" Click="Delete_Click" />
+                <Button Grid.Column="5" Content="Done" Click="Done_Click" Style="{StaticResource AccentButtonStyle}" />
+            </Grid>
+        </Grid>
 
         <TextBlock x:Name="EmptyText" Grid.Row="2" Visibility="Collapsed" TextWrapping="Wrap" MaxWidth="520"
                    HorizontalAlignment="Center" VerticalAlignment="Center" HorizontalTextAlignment="Center"
-                   Text="No clips yet. Turn the replay buffer on in Settings, then press your save hotkey in a game." />
+                   Text="No clips yet. Turn the replay buffer on in Settings, then press your save hotkey in a game. New clips show up here on their own." />
 
         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-            <VariableSizedWrapGrid x:Name="Cards" Orientation="Horizontal" ItemWidth="336" ItemHeight="262" Margin="0,0,0,24" />
+            <VariableSizedWrapGrid x:Name="Cards" Orientation="Horizontal" ItemWidth="336" ItemHeight="266" Margin="0,0,0,24" />
         </ScrollViewer>
     </Grid>
 </Page>

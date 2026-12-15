@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -11,44 +13,491 @@ using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
+using Windows.System;
 
 namespace Papyrus.Pages;
 
 /// <summary>
-/// The clip library: a card per clip with its thumbnail. Hovering a card for two seconds plays the clip silently
-/// inside the card; clicking a card opens it in the editor.
+/// The clip library: a card per clip with its thumbnail. The list follows the clips folder by itself, so a clip
+/// saved with the hotkey (or deleted in Explorer) shows up or disappears without a refresh.
+/// Hovering a card for two seconds plays it silently inside the card. Clicking a card opens it in the editor.
+/// Right-clicking a card selects it; while anything is selected, a click adds or removes a card instead.
 /// </summary>
 public sealed partial class ClipsPage : Page
 {
     private sealed class Card
     {
         public string Path = "";
+        public DateTime Written;
+        public long Size;
+        public Button Button = null!;
+        public Border Frame = null!;
         public Grid PreviewHost = null!;
         public Image Thumb = null!;
         public TextBlock Detail = null!;
+        public Border Badge = null!;
+        public FontIcon Check = null!;
+        public bool ThumbLoaded;
+        public string Duration = "";
     }
 
+    private static readonly SolidColorBrush Amber = new(Windows.UI.Color.FromArgb(255, 0xF2, 0xB5, 0x44));
+    private static readonly SolidColorBrush Ink = new(Windows.UI.Color.FromArgb(255, 0x0B, 0x09, 0x06));
+    private static readonly SolidColorBrush Shade = new(Windows.UI.Color.FromArgb(150, 0, 0, 0));
+    private static readonly SolidColorBrush Cream = new(Windows.UI.Color.FromArgb(230, 0xF2, 0xEB, 0xDD));
+    private static readonly SolidColorBrush Clear = new(Colors.Transparent);
+
+    private readonly Dictionary<string, Card> _cards = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _selected = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _firstSeen = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _hoverTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer _syncTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private FileSystemWatcher? _watcher;
     private Card? _hoverCard;
     private MediaPlayer? _previewPlayer;
     private MediaPlayerElement? _previewElement;
-    private int _loadGeneration;
+    private int _generation;
+    private bool _syncing, _syncAgain;
+    private string? _bringIntoView;
+
+    private bool Selecting => _selected.Count > 0;
 
     public ClipsPage()
     {
         InitializeComponent();
         _hoverTimer.Tick += HoverTimer_Tick;
-        LocationText.Text = "Clips are saved in " + Engine.ClipsDir;
-        Unloaded += (_, _) => { _hoverTimer.Stop(); StopPreview(); _loadGeneration++; };
+        _syncTimer.Tick += (_, _) => { _syncTimer.Stop(); _ = SyncAsync(); };
+        LocationText.Text = "Clips are saved in " + Engine.ClipsDir + ".  Right-click a clip to select it.";
+        Unloaded += (_, _) => Shutdown();
+
+        AddShortcut(VirtualKey.A, VirtualKeyModifiers.Control, () => { SelectAll(); return true; });
+        AddShortcut(VirtualKey.Escape, VirtualKeyModifiers.None, () => { if (!Selecting) return false; ClearSelection(); return true; });
+        AddShortcut(VirtualKey.Delete, VirtualKeyModifiers.None, () => { if (!Selecting) return false; _ = DeleteSelectedAsync(); return true; });
+    }
+
+    private void AddShortcut(VirtualKey key, VirtualKeyModifiers mods, Func<bool> action)
+    {
+        var accel = new KeyboardAccelerator { Key = key, Modifiers = mods };
+        accel.Invoked += (_, args) => args.Handled = action();
+        KeyboardAccelerators.Add(accel);
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        _ = LoadAsync();
+        _bringIntoView = e.Parameter as string;
+        StartWatching();
+        _ = SyncAsync();
     }
 
-    private void Refresh_Click(object sender, RoutedEventArgs e) => _ = LoadAsync();
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        Shutdown();
+    }
+
+    private void Shutdown()
+    {
+        _generation++;
+        _hoverTimer.Stop();
+        _syncTimer.Stop();
+        StopPreview();
+        if (_watcher != null)
+        {
+            _watcher.EnableRaisingEvents = false;
+            _watcher.Dispose();
+            _watcher = null;
+        }
+    }
+
+    // --- Following the clips folder ------------------------------------------------------------------------------
+    private void StartWatching()
+    {
+        if (_watcher != null) return;
+        try
+        {
+            Directory.CreateDirectory(Engine.ClipsDir);
+            _watcher = new FileSystemWatcher(Engine.ClipsDir, "*.mp4")
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                IncludeSubdirectories = false,
+            };
+            _watcher.Created += (_, _) => SyncSoon();
+            _watcher.Deleted += (_, _) => SyncSoon();
+            _watcher.Renamed += (_, _) => SyncSoon();
+            _watcher.Changed += (_, _) => SyncSoon();
+            _watcher.Error += (_, _) => SyncSoon();          // too many changes at once: just look again
+            _watcher.EnableRaisingEvents = true;
+        }
+        catch { _watcher = null; /* the list still loads; it just will not follow the folder */ }
+    }
+
+    /// <summary>Called from the watcher's thread: look at the folder again shortly, once the burst of changes is over.</summary>
+    private void SyncSoon() => DispatcherQueue.TryEnqueue(() =>
+    {
+        _syncTimer.Stop();
+        _syncTimer.Interval = TimeSpan.FromMilliseconds(500);
+        _syncTimer.Start();
+    });
+
+    private static List<FileInfo> ListClips()
+    {
+        try
+        {
+            if (!Directory.Exists(Engine.ClipsDir)) return new List<FileInfo>();
+            return new DirectoryInfo(Engine.ClipsDir).GetFiles("*.mp4")
+                .Where(f => string.Equals(f.Extension, ".mp4", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.LastWriteTime).ToList();
+        }
+        catch { return new List<FileInfo>(); }
+    }
+
+    /// <summary>True once nothing is writing the file any more (the recorder keeps it open for writing until it is done).</summary>
+    private static bool IsFinished(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return fs.Length > 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Brings the cards in line with the folder: adds new clips, drops missing ones, keeps everything else as it is.</summary>
+    private async Task SyncAsync()
+    {
+        if (_syncing) { _syncAgain = true; return; }
+        _syncing = true;
+        try
+        {
+            do
+            {
+                _syncAgain = false;
+                int generation = _generation;
+                List<FileInfo> files = await Task.Run(ListClips);
+                if (generation != _generation) return;
+
+                bool waiting = false;
+                var order = new List<Card>();
+                var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var f in files)
+                {
+                    present.Add(f.FullName);
+                    if (_cards.TryGetValue(f.FullName, out var card))
+                    {
+                        if (card.Size != f.Length || card.Written != f.LastWriteTime)
+                        {
+                            card.Size = f.Length;
+                            card.Written = f.LastWriteTime;
+                            card.ThumbLoaded = false;
+                            card.Duration = "";
+                            SetDetail(card);
+                        }
+                        order.Add(card);
+                        continue;
+                    }
+                    // A clip that is still being written waits; one that stays locked for 10 s is shown anyway.
+                    if (!_firstSeen.TryGetValue(f.FullName, out var first)) _firstSeen[f.FullName] = first = DateTime.UtcNow;
+                    if (!IsFinished(f.FullName) && DateTime.UtcNow - first < TimeSpan.FromSeconds(10)) { waiting = true; continue; }
+                    _firstSeen.Remove(f.FullName);
+                    card = BuildCard(f);
+                    _cards[f.FullName] = card;
+                    order.Add(card);
+                }
+
+                foreach (var gone in _cards.Keys.Where(k => !present.Contains(k)).ToList())
+                {
+                    if (_hoverCard != null && string.Equals(_hoverCard.Path, gone, StringComparison.OrdinalIgnoreCase)) { _hoverTimer.Stop(); StopPreview(); _hoverCard = null; }
+                    _cards.Remove(gone);
+                    _selected.Remove(gone);
+                }
+                foreach (var stale in _firstSeen.Keys.Where(k => !present.Contains(k)).ToList()) _firstSeen.Remove(stale);
+
+                // Newest first. Move only what changed, so cards that stay keep their thumbnail and any running preview.
+                for (int i = 0; i < order.Count; i++)
+                {
+                    var b = order[i].Button;
+                    if (i < Cards.Children.Count && ReferenceEquals(Cards.Children[i], b)) continue;
+                    int at = Cards.Children.IndexOf(b);
+                    if (at >= 0) Cards.Children.RemoveAt(at);
+                    Cards.Children.Insert(i, b);
+                }
+                while (Cards.Children.Count > order.Count) Cards.Children.RemoveAt(Cards.Children.Count - 1);
+
+                EmptyText.Visibility = order.Count == 0 && !waiting ? Visibility.Visible : Visibility.Collapsed;
+                UpdateSelectionLook();
+
+                if (_bringIntoView != null && _cards.TryGetValue(_bringIntoView, out var target))
+                {
+                    _bringIntoView = null;
+                    target.Button.StartBringIntoView();
+                }
+                if (waiting)
+                {
+                    _syncTimer.Stop();
+                    _syncTimer.Interval = TimeSpan.FromSeconds(1);
+                    _syncTimer.Start();
+                }
+
+                await LoadThumbnailsAsync(order, generation);
+            }
+            while (_syncAgain);
+        }
+        finally { _syncing = false; }
+    }
+
+    /// <summary>Thumbnails and lengths come from Windows; load them one by one so the page appears straight away.</summary>
+    private async Task LoadThumbnailsAsync(List<Card> cards, int generation)
+    {
+        foreach (var card in cards)
+        {
+            if (generation != _generation) return;
+            if (card.ThumbLoaded || !_cards.ContainsKey(card.Path)) continue;
+            card.ThumbLoaded = true;
+            try
+            {
+                StorageFile file = await StorageFile.GetFileFromPathAsync(card.Path);
+                using (StorageItemThumbnail thumb = await file.GetThumbnailAsync(ThumbnailMode.VideosView, 640))
+                {
+                    if (thumb != null && generation == _generation)
+                    {
+                        var bmp = new BitmapImage();
+                        await bmp.SetSourceAsync(thumb);
+                        card.Thumb.Source = bmp;
+                    }
+                }
+                var video = await file.Properties.GetVideoPropertiesAsync();
+                if (generation == _generation && video.Duration > TimeSpan.Zero)
+                {
+                    card.Duration = string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}", (int)video.Duration.TotalMinutes, video.Duration.Seconds);
+                    SetDetail(card);
+                }
+            }
+            catch { /* a clip without a thumbnail still opens */ }
+        }
+    }
+
+    private static void SetDetail(Card card)
+    {
+        string basic = string.Format(CultureInfo.CurrentCulture, "{0:g}  ·  {1:0} MB", card.Written, card.Size / 1048576.0);
+        card.Detail.Text = card.Duration.Length > 0 ? card.Duration + "  ·  " + basic : basic;
+    }
+
+    private Card BuildCard(FileInfo f)
+    {
+        var card = new Card { Path = f.FullName, Written = f.LastWriteTime, Size = f.Length };
+
+        card.Thumb = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        card.PreviewHost = new Grid { Height = 180, Background = new SolidColorBrush(Colors.Black), CornerRadius = new CornerRadius(6) };
+        card.PreviewHost.Children.Add(card.Thumb);
+
+        // Selection mark in the top-left corner: an empty ring while selecting, an amber tick when selected
+        card.Check = new FontIcon { Glyph = "", FontSize = 14, Foreground = Ink, Visibility = Visibility.Collapsed };
+        card.Badge = new Border
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(13),
+            BorderThickness = new Thickness(2),
+            Margin = new Thickness(8),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = card.Check,
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetZIndex(card.Badge, 10);
+        card.PreviewHost.Children.Add(card.Badge);
+
+        var name = new TextBlock { Text = System.IO.Path.GetFileNameWithoutExtension(f.Name), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 8, 2, 0) };
+        card.Detail = new TextBlock { Opacity = 0.65, FontSize = 12, Margin = new Thickness(2, 2, 2, 0) };
+        SetDetail(card);
+
+        var stack = new StackPanel();
+        stack.Children.Add(card.PreviewHost);
+        stack.Children.Add(name);
+        stack.Children.Add(card.Detail);
+
+        // The amber selection outline sits inside the button, so the button's own hover look never hides it.
+        card.Frame = new Border { Child = stack, BorderThickness = new Thickness(2), BorderBrush = Clear, CornerRadius = new CornerRadius(8), Padding = new Thickness(4) };
+
+        card.Button = new Button
+        {
+            Content = card.Frame,
+            Padding = new Thickness(4),
+            Margin = new Thickness(0, 0, 12, 12),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            Tag = card,
+        };
+        card.Button.Click += Card_Click;
+        card.Button.RightTapped += Card_RightTapped;
+        card.Button.PointerEntered += Card_PointerEntered;
+        card.Button.PointerExited += Card_PointerExited;
+        card.Button.PointerCanceled += Card_PointerExited;
+        return card;
+    }
+
+    // --- Opening and selecting -----------------------------------------------------------------------------------
+    private void Card_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button b || b.Tag is not Card card) return;
+        if (Selecting) { Toggle(card); return; }
+        _hoverTimer.Stop();
+        StopPreview();
+        App.Window?.OpenEditor(card.Path);
+    }
+
+    private void Card_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is Button b && b.Tag is Card card) Toggle(card);
+    }
+
+    private void Toggle(Card card)
+    {
+        if (!_selected.Remove(card.Path)) _selected.Add(card.Path);
+        UpdateSelectionLook();
+    }
+
+    private void SelectAll()
+    {
+        foreach (var path in _cards.Keys) _selected.Add(path);
+        UpdateSelectionLook();
+    }
+
+    private void ClearSelection()
+    {
+        _selected.Clear();
+        UpdateSelectionLook();
+    }
+
+    private void UpdateSelectionLook()
+    {
+        bool selecting = Selecting;
+        foreach (var card in _cards.Values)
+        {
+            bool on = _selected.Contains(card.Path);
+            card.Frame.BorderBrush = on ? Amber : Clear;
+            card.Badge.Visibility = selecting ? Visibility.Visible : Visibility.Collapsed;
+            card.Badge.Background = on ? Amber : Shade;
+            card.Badge.BorderBrush = on ? Amber : Cream;
+            card.Check.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+        SelectionBar.Visibility = selecting ? Visibility.Visible : Visibility.Collapsed;
+        LocationText.Visibility = selecting ? Visibility.Collapsed : Visibility.Visible;
+        int n = _selected.Count;
+        SelectionText.Text = n == 1 ? "1 clip selected" : $"{n} clips selected";
+        RenameButton.IsEnabled = n == 1;
+    }
+
+    private void SelectAll_Click(object sender, RoutedEventArgs e) => SelectAll();
+    private void Done_Click(object sender, RoutedEventArgs e) => ClearSelection();
+    private void Delete_Click(object sender, RoutedEventArgs e) => _ = DeleteSelectedAsync();
+
+    private List<string> SelectedInOrder() =>
+        Cards.Children.OfType<Button>().Select(b => (Card)b.Tag).Where(c => _selected.Contains(c.Path)).Select(c => c.Path).ToList();
+
+    // --- Actions on the selected clips ---------------------------------------------------------------------------
+    private async Task DeleteSelectedAsync()
+    {
+        var paths = SelectedInOrder();
+        if (paths.Count == 0) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = paths.Count == 1 ? "Move this clip to the Recycle Bin?" : $"Move {paths.Count} clips to the Recycle Bin?",
+            Content = "You can get them back from the Recycle Bin.",
+            PrimaryButtonText = "Move to Recycle Bin",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        _hoverTimer.Stop();
+        StopPreview();
+        await Task.Delay(200);                              // let a hover preview let go of its file
+        bool ok = RecycleBin.SendMany(paths);
+        int left = paths.Count(File.Exists);
+        foreach (var p in paths) if (!File.Exists(p)) _selected.Remove(p);
+        await SyncAsync();
+        if (ok && left == 0) App.Window?.ShowStatus(paths.Count == 1 ? "Moved 1 clip to the Recycle Bin." : $"Moved {paths.Count} clips to the Recycle Bin.", false);
+        else App.Window?.ShowStatus(left == 1 ? "1 clip could not be deleted. Is it open in another program?" : $"{left} clips could not be deleted. Are they open in another program?", true);
+    }
+
+    private async void Rename_Click(object sender, RoutedEventArgs e)
+    {
+        var paths = SelectedInOrder();
+        if (paths.Count != 1) return;
+        string oldPath = paths[0];
+        string dir = System.IO.Path.GetDirectoryName(oldPath) ?? Engine.ClipsDir;
+        var box = new TextBox { Text = System.IO.Path.GetFileNameWithoutExtension(oldPath), SelectionStart = 0 };
+        box.SelectAll();
+        var error = new TextBlock { Style = (Style)Application.Current.Resources["CaptionStyle"], Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
+        var panel = new StackPanel();
+        panel.Children.Add(box);
+        panel.Children.Add(error);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Rename clip",
+            Content = panel,
+            PrimaryButtonText = "Rename",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        string? newPath = null;
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            string name = box.Text.Trim();
+            if (name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) name = name[..^4].TrimEnd();
+            string? problem = null;
+            if (name.Length == 0) problem = "Type a name.";
+            else if (name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) problem = "A name can't contain any of these: \\ / : * ? \" < > |";
+            else
+            {
+                string candidate = System.IO.Path.Combine(dir, name + ".mp4");
+                if (!string.Equals(candidate, oldPath, StringComparison.OrdinalIgnoreCase) && File.Exists(candidate)) problem = "A clip with that name already exists.";
+                else newPath = candidate;
+            }
+            if (problem != null)
+            {
+                error.Text = problem;
+                error.Visibility = Visibility.Visible;
+                args.Cancel = true;
+            }
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || newPath == null) return;
+        if (string.Equals(newPath, oldPath, StringComparison.Ordinal)) return;
+
+        _hoverTimer.Stop();
+        StopPreview();
+        try
+        {
+            await Task.Delay(150);
+            File.Move(oldPath, newPath);
+            _selected.Remove(oldPath);
+            _selected.Add(newPath);
+            await SyncAsync();
+        }
+        catch (Exception ex)
+        {
+            App.Window?.ShowStatus(ex is IOException ? "The clip could not be renamed. Is it open in another program?" : ex.Message, true);
+        }
+    }
+
+    private void ShowInFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var paths = SelectedInOrder();
+        if (paths.Count == 0) return;
+        if (!ShellSelect.Show(Engine.ClipsDir, paths))
+        {
+            try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{paths[0]}\"") { UseShellExecute = true }); }
+            catch (Exception ex) { App.Window?.ShowStatus(ex.Message, true); }
+        }
+    }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
@@ -58,97 +507,6 @@ public sealed partial class ClipsPage : Page
             Process.Start(new ProcessStartInfo(Engine.ClipsDir) { UseShellExecute = true });
         }
         catch (Exception ex) { App.Window?.ShowStatus(ex.Message, true); }
-    }
-
-    private async Task LoadAsync()
-    {
-        int generation = ++_loadGeneration;
-        StopPreview();
-        Cards.Children.Clear();
-        var files = Directory.Exists(Engine.ClipsDir)
-            ? new DirectoryInfo(Engine.ClipsDir).GetFiles("*.mp4").OrderByDescending(f => f.LastWriteTime).ToList()
-            : new List<FileInfo>();
-        EmptyText.Visibility = files.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        var cards = new List<Card>();
-        foreach (var f in files)
-        {
-            var card = BuildCard(f);
-            cards.Add(card);
-        }
-        // Thumbnails and lengths come from Windows; load them one by one so the page appears straight away.
-        foreach (var card in cards)
-        {
-            if (generation != _loadGeneration) return;
-            try
-            {
-                StorageFile file = await StorageFile.GetFileFromPathAsync(card.Path);
-                using (StorageItemThumbnail thumb = await file.GetThumbnailAsync(ThumbnailMode.VideosView, 640))
-                {
-                    if (thumb != null && generation == _loadGeneration)
-                    {
-                        var bmp = new BitmapImage();
-                        await bmp.SetSourceAsync(thumb);
-                        card.Thumb.Source = bmp;
-                    }
-                }
-                var video = await file.Properties.GetVideoPropertiesAsync();
-                if (generation == _loadGeneration && video.Duration > TimeSpan.Zero)
-                    card.Detail.Text = string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}  ·  {2}", (int)video.Duration.TotalMinutes, video.Duration.Seconds, card.Detail.Text);
-            }
-            catch { /* a clip without a thumbnail still opens */ }
-        }
-    }
-
-    private Card BuildCard(FileInfo f)
-    {
-        var card = new Card { Path = f.FullName };
-
-        card.Thumb = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        card.PreviewHost = new Grid { Height = 180, Background = new SolidColorBrush(Microsoft.UI.Colors.Black), CornerRadius = new CornerRadius(6) };
-        card.PreviewHost.Children.Add(card.Thumb);
-
-        var name = new TextBlock { Text = System.IO.Path.GetFileNameWithoutExtension(f.Name), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 8, 2, 0) };
-        card.Detail = new TextBlock
-        {
-            Text = string.Format(CultureInfo.CurrentCulture, "{0:g}  ·  {1:0} MB", f.LastWriteTime, f.Length / 1048576.0),
-            Opacity = 0.65,
-            FontSize = 12,
-            Margin = new Thickness(2, 2, 2, 0),
-        };
-
-        var stack = new StackPanel();
-        stack.Children.Add(card.PreviewHost);
-        stack.Children.Add(name);
-        stack.Children.Add(card.Detail);
-
-        var button = new Button
-        {
-            Content = stack,
-            Padding = new Thickness(8),
-            Margin = new Thickness(0, 0, 12, 12),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Top,
-            Tag = card,
-        };
-        button.Click += Card_Click;
-        button.PointerEntered += Card_PointerEntered;
-        button.PointerExited += Card_PointerExited;
-        button.PointerCanceled += Card_PointerExited;
-        Cards.Children.Add(button);
-        return card;
-    }
-
-    private void Card_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button b && b.Tag is Card card)
-        {
-            _hoverTimer.Stop();
-            StopPreview();
-            App.Window?.OpenEditor(card.Path);
-        }
     }
 
     // --- Hover preview -------------------------------------------------------------------------------------------
@@ -178,7 +536,7 @@ public sealed partial class ClipsPage : Page
             _previewPlayer.Source = MediaSource.CreateFromUri(new Uri(_hoverCard.Path));
             _previewElement = new MediaPlayerElement { AreTransportControlsEnabled = false, Stretch = Stretch.UniformToFill, IsHitTestVisible = false };
             _previewElement.SetMediaPlayer(_previewPlayer);
-            _hoverCard.PreviewHost.Children.Add(_previewElement);
+            _hoverCard.PreviewHost.Children.Insert(1, _previewElement);     // above the thumbnail, under the selection mark
             _previewPlayer.Play();
         }
         catch { StopPreview(); }
@@ -203,5 +561,31 @@ public sealed partial class ClipsPage : Page
         catch { }
         _previewElement = null;
         _previewPlayer = null;
+    }
+}
+
+/// <summary>Opens Explorer on a folder with several files already selected.</summary>
+internal static class ShellSelect
+{
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr ILCreateFromPathW(string path);
+
+    [DllImport("shell32.dll")]
+    private static extern void ILFree(IntPtr pidl);
+
+    [DllImport("shell32.dll")]
+    private static extern int SHOpenFolderAndSelectItems(IntPtr pidlFolder, uint cidl, IntPtr[] apidl, uint flags);
+
+    public static bool Show(string folder, IReadOnlyList<string> files)
+    {
+        IntPtr dir = ILCreateFromPathW(folder);
+        if (dir == IntPtr.Zero) return false;
+        var items = files.Select(ILCreateFromPathW).Where(p => p != IntPtr.Zero).ToArray();
+        try { return items.Length > 0 && SHOpenFolderAndSelectItems(dir, (uint)items.Length, items, 0) == 0; }
+        finally
+        {
+            foreach (var p in items) ILFree(p);
+            ILFree(dir);
+        }
     }
 }

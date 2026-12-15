@@ -215,7 +215,7 @@ static void refreshStatus() {
     wchar_t hk[64], len[32], save[200], t[400];
     hotkeyName(hk, 64);
     clipName(len, 32);
-    if (g_hotkeyOk) swprintf(save, 200, L"Press %ls to save the last %ls (high beep = saved).", hk, len);
+    if (g_hotkeyOk) swprintf(save, 200, L"Press %ls to save the last %ls.", hk, len);
     else swprintf(save, 200, L"Another program already uses %ls - pick a different hotkey below, or use Save clip now.", hk);
     if (!workerOn()) swprintf(t, 400, L"Waiting for a fullscreen app or game. Nothing is being recorded until one is running.");
     else if (g_paused) swprintf(t, 400, L"Paused - the fullscreen app has closed. What was recorded is still in the buffer for 5 minutes. %ls", save);

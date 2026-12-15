@@ -17,6 +17,14 @@
                     <Button x:Name="SaveNowButton" Content="Save clip now" Click="SaveNow_Click" />
                     <ToggleSwitch x:Name="AlwaysOnSwitch" Header="Always on: start Papyrus when Windows starts and turn the replay buffer on"
                                   Toggled="Setting_Toggled" />
+                    <ComboBox x:Name="NotifyBox" Header="When a clip is saved" Width="340" SelectionChanged="NotifyBox_SelectionChanged">
+                        <ComboBoxItem Content="Show a pop-up and play a sound" Tag="3" />
+                        <ComboBoxItem Content="Show a pop-up only" Tag="2" />
+                        <ComboBoxItem Content="Play a sound only" Tag="1" />
+                        <ComboBoxItem Content="Do nothing" Tag="0" />
+                    </ComboBox>
+                    <TextBlock Style="{StaticResource CaptionStyle}"
+                               Text="The pop-up shows in the top-right corner for a few seconds. It is never recorded into your clips. Games running in exclusive fullscreen hide it, so keep the sound on if you play those." />
                 </StackPanel>
             </Border>
 

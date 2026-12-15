@@ -51,6 +51,7 @@ public sealed partial class SettingsPage : Page
         SelectByTag(QualityBox, _settings.QualityHeight);
         MicSwitch.IsOn = _settings.Microphone;
         AlwaysOnSwitch.IsOn = _settings.AlwaysOn;
+        SelectByTag(NotifyBox, Engine.GetSaveNotify());
         HotkeyButton.Content = Engine.HotkeyName(_settings.HotkeyVk, _settings.HotkeyMods);
         EstimateText.Text = Engine.Estimate(_settings);
         ClipsLocationText.Text = Engine.ClipsDir;
@@ -74,6 +75,11 @@ public sealed partial class SettingsPage : Page
     }
 
     private void Setting_SelectionChanged(object sender, SelectionChangedEventArgs e) => Apply();
+
+    private void NotifyBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loading) Engine.SetSaveNotify(TagOf(NotifyBox, 3));
+    }
     private void Setting_Toggled(object sender, RoutedEventArgs e) => Apply();
 
     // --- Replay buffer on/off and status -----------------------------------------------------------------------------

@@ -198,6 +198,22 @@ public static class Engine
         ReloadSettings();
     }
 
+    /// <summary>
+    /// What the recorder does when a clip is saved: 0 nothing, 1 sound, 2 pop-up, 3 pop-up and sound (default).
+    /// The recorder reads it at every save, so changing it needs no restart.
+    /// </summary>
+    public static int GetSaveNotify()
+    {
+        try { Directory.CreateDirectory(DataDir); int m = (int)GetPrivateProfileIntW("papyrus", "save_notify", 3, IniPath); return m is >= 0 and <= 3 ? m : 3; }
+        catch { return 3; }
+    }
+
+    public static void SetSaveNotify(int mode)
+    {
+        try { Directory.CreateDirectory(DataDir); WritePrivateProfileStringW("papyrus", "save_notify", Math.Clamp(mode, 0, 3).ToString(System.Globalization.CultureInfo.InvariantCulture), IniPath); }
+        catch { }
+    }
+
     /// <summary>Small on/off choices the app itself remembers (same settings.ini, ignored by the recorder).</summary>
     public static bool GetFlag(string key, bool fallback)
     {
