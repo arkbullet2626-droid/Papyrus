@@ -17,6 +17,8 @@ public sealed class RecorderSettings
     public int QualityHeight = 2160;
     public int CaptureMode;              // 0 = fullscreen games only (just the game window), 1 = whole screen
     public bool Microphone;
+    public int BufferMode;               // where the replay buffer lives: 0 automatic, 1 memory, 2 SSD
+    public string BufferDir = "";        // SSD buffer folder ("" = %LOCALAPPDATA%\Papyrus\buffer)
 }
 
 /// <summary>
@@ -98,6 +100,20 @@ public static class Engine
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern uint GetPrivateProfileIntW(string app, string key, int def, string file);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool WritePrivateProfileStringW(string app, string key, string value, string file);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern uint GetPrivateProfileStringW(string app, string key, string def, System.Text.StringBuilder ret, uint size, string file);
+
+    private static string ReadString(string key, string file)
+    {
+        var sb = new System.Text.StringBuilder(1024);
+        GetPrivateProfileStringW("papyrus", key, "", sb, (uint)sb.Capacity, file);
+        return sb.ToString().Trim();
+    }
+
+    /// <summary>The folder the SSD buffer file goes in.</summary>
+    public static string BufferFolder(RecorderSettings s) => string.IsNullOrWhiteSpace(s.BufferDir) ? Path.Combine(DataDir, "buffer") : s.BufferDir;
+
+    /// <summary>Same rule as the recorder: SSD when chosen, or automatically at 4K or for clips over a minute.</summary>
+    public static bool BufferOnDisk(RecorderSettings s, int encodeHeight) => s.BufferMode == 2 || (s.BufferMode == 0 && (encodeHeight >= 2160 || s.ClipSeconds > 60));
 
     private static IntPtr Controller => FindWindowW("PapyrusControl", null);
 
@@ -176,6 +192,8 @@ public static class Engine
             QualityHeight = (int)GetPrivateProfileIntW("papyrus", "quality_height", 2160, f),
             CaptureMode = GetPrivateProfileIntW("papyrus", "capture_mode", 0, f) == 1 ? 1 : 0,
             Microphone = GetPrivateProfileIntW("papyrus", "microphone", 0, f) != 0,
+            BufferMode = Math.Clamp((int)GetPrivateProfileIntW("papyrus", "buffer_mode", 0, f), 0, 2),
+            BufferDir = ReadString("buffer_dir", f),
         };
         if (s.HotkeyVk == 0) { s.HotkeyVk = 0x78; s.HotkeyMods = ModControl | ModShift; }
         return s;
@@ -195,6 +213,8 @@ public static class Engine
         W("quality_height", s.QualityHeight);
         W("capture_mode", s.CaptureMode);
         W("microphone", s.Microphone ? 1 : 0);
+        W("buffer_mode", s.BufferMode);
+        WritePrivateProfileStringW("papyrus", "buffer_dir", s.BufferDir.Replace("\"", ""), f);
         ReloadSettings();
     }
 
@@ -264,7 +284,9 @@ public static class Engine
         int col = s.Fps > 60 ? 0 : s.Fps > 30 ? 1 : 2;
         int mbps = Ladder[row, col, 0];
         double slabMb = ((double)mbps * 1000000 / 8 + 80000) * (s.ClipSeconds + 2) * 1.15 / 1048576.0;
-        return $"Records at {w}x{h}{(s.QualityHeight > sh ? " (your screen's own size)" : "")}, {s.Fps} fps, about {mbps} Mbps. " +
-               $"Memory while the buffer is on: about {slabMb + 65:0} MB.";
+        string size = $"Records at {w}x{h}{(s.QualityHeight > sh ? " (your screen's own size)" : "")}, {s.Fps} fps, about {mbps} Mbps. ";
+        if (!BufferOnDisk(s, h)) return size + $"Buffer in memory: about {slabMb + 65:0} MB while clipping.";
+        double gbPerHour = mbps * 3600.0 / 8 / 1000;
+        return size + $"Buffer on the SSD: about 100 MB of memory, a {slabMb / 1024:0.0} GB file, and about {gbPerHour:0} GB written to the SSD per hour of clipping.";
     }
 }

@@ -27,6 +27,29 @@
                 </StackPanel>
             </Border>
 
+            <!-- Where the replay buffer is kept -->
+            <Border Style="{StaticResource CardBorderStyle}">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Replay buffer storage" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <ComboBox x:Name="BufferBox" Header="Keep the replay buffer in" Width="340" SelectionChanged="BufferBox_SelectionChanged">
+                        <ComboBoxItem Content="Automatic (recommended)" Tag="0" />
+                        <ComboBoxItem Content="Memory (RAM)" Tag="1" />
+                        <ComboBoxItem Content="SSD" Tag="2" />
+                    </ComboBox>
+                    <TextBlock Style="{StaticResource CaptionStyle}"
+                               Text="Memory is the quickest but uses a few hundred MB of RAM while clipping. SSD keeps Papyrus at about 100 MB of RAM and writes the buffer to a hidden file that is deleted when clipping stops. Automatic uses memory, and the SSD at 4K or for clips longer than a minute. Pick an SSD folder, not a hard drive." />
+                    <TextBlock x:Name="BufferEstimate" TextWrapping="Wrap" />
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="SSD buffer folder" />
+                        <TextBlock x:Name="BufferDirText" Style="{StaticResource CaptionStyle}" IsTextSelectionEnabled="True" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Change folder" Click="ChangeBufferDir_Click" />
+                        <Button x:Name="DefaultDirButton" Content="Use the default folder" Click="DefaultBufferDir_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <!-- Sound -->
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="10">

@@ -38,6 +38,8 @@ public sealed partial class SettingsPage : Page
         MicSwitch.IsOn = s.Microphone;
         AlwaysOnSwitch.IsOn = s.AlwaysOn;
         SelectByTag(NotifyBox, Engine.GetSaveNotify());
+        SelectByTag(BufferBox, s.BufferMode);
+        ShowBuffer(s);
         ClipsLocationText.Text = Engine.ClipsDir;
         var v = Assembly.GetExecutingAssembly().GetName().Version;
         VersionText.Text = v == null ? "Papyrus" : $"Papyrus {v.Major}.{v.Minor}.{v.Build}  ·  Opifex Studios";
@@ -51,6 +53,48 @@ public sealed partial class SettingsPage : Page
         s.Microphone = MicSwitch.IsOn;
         s.AlwaysOn = AlwaysOnSwitch.IsOn;
         Engine.SaveSettings(s);
+    }
+
+    // --- Replay buffer storage ------------------------------------------------------------------------------------
+    private void ShowBuffer(RecorderSettings s)
+    {
+        BufferEstimate.Text = Engine.Estimate(s);
+        BufferDirText.Text = Engine.BufferFolder(s) + (string.IsNullOrWhiteSpace(s.BufferDir) ? "  (default)" : "");
+        DefaultDirButton.IsEnabled = !string.IsNullOrWhiteSpace(s.BufferDir);
+    }
+
+    private void BufferBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        var s = Engine.LoadSettings();
+        s.BufferMode = TagOf(BufferBox, 0);
+        Engine.SaveSettings(s);
+        ShowBuffer(s);
+    }
+
+    private async void ChangeBufferDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder == null) return;
+            var s = Engine.LoadSettings();
+            s.BufferDir = folder.Path;
+            Engine.SaveSettings(s);
+            ShowBuffer(s);
+        }
+        catch (Exception ex) { App.Window?.ShowStatus("Could not pick a folder: " + ex.Message, true); }
+    }
+
+    private void DefaultBufferDir_Click(object sender, RoutedEventArgs e)
+    {
+        var s = Engine.LoadSettings();
+        s.BufferDir = "";
+        Engine.SaveSettings(s);
+        ShowBuffer(s);
     }
 
     private void NotifyBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

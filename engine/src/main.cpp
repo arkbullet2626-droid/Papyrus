@@ -40,6 +40,7 @@
 #include "edit.h"
 #include "control.h"
 #include "notify.h"
+#include "diskring.h"
 #include "../../third_party/nv-codec-headers/nvEncodeAPI.h"
 
 #ifndef PAPYRUS_VER
@@ -149,6 +150,8 @@ struct Settings {
     edit::TrackEdit edits[4];
     DWORD    gamePid     = 0;       // worker: process whose sound becomes the "Game" track
     HWND     window      = nullptr; // worker: record only this window (the fullscreen game) instead of the whole monitor
+    int      bufferMode  = 0;       // replay buffer storage: 0 = automatic, 1 = memory, 2 = SSD
+    wchar_t  bufferDir[MAX_PATH] = L"";   // SSD buffer folder (empty = %LOCALAPPDATA%\Papyrus\buffer)
     bool     mic         = false;   // also record the default microphone as its own track
     bool     noAudio     = false;
     bool     noHotkey    = false;   // worker: the control window owns the hotkey
@@ -212,6 +215,8 @@ static HevcParamSets g_ps;
 static ReplayRing       g_replay;
 static CRITICAL_SECTION g_replayLock;
 static uint64_t         g_slabBytes = 0;
+static DiskStore        g_disk;                 // the SSD buffer, when the ring lives on disk
+static bool             g_onDisk = false;
 static HANDLE           g_evSave = nullptr;
 static HANDLE           g_evPause = nullptr;    // worker: set by the control window while nothing should be recorded
 static std::atomic<bool>     g_saveQuit{false};
@@ -1373,11 +1378,21 @@ static void saveClip() {
     const DWORD mdatLen = Mp4Mux::writeMdatHeader(hdr, dataBytes);
     ok = ok && WriteFile(f, hdr, mdatLen, &wr, nullptr) && wr == mdatLen;
     bool evicted = false;
+    if (g_onDisk && g_disk.damaged(off)) { evicted = true; ok = false; }   // the disk fell behind while this was recorded
     while (ok && off < end) {
-        const uint32_t chunk = (uint32_t)((end - off < SCRATCH_BYTES) ? end - off : SCRATCH_BYTES);
+        uint32_t chunk = (uint32_t)((end - off < SCRATCH_BYTES) ? end - off : SCRATCH_BYTES);
         EnterCriticalSection(&g_replayLock);                 // held only for one 1 MB copy, so the encoder never waits long
-        const bool got = g_replay.read(off, g_scratch, chunk);
+        bool got = g_replay.read(off, g_scratch, chunk);      // RAM slab, or the SSD buffer's staging memory
         LeaveCriticalSection(&g_replayLock);
+        if (!got && g_onDisk) {
+            // Older than the staging memory: read it from the buffer file, outside the lock. The file read itself
+            // checks that nothing newer was written over it meanwhile.
+            const uint64_t fl = g_disk.flushed.load();
+            if (off < fl) {
+                if (fl - off < chunk) chunk = (uint32_t)(fl - off);
+                got = g_disk.readFile(off, g_scratch, chunk);
+            }
+        }
         if (!got) { evicted = true; ok = false; break; }
         ok = WriteFile(f, g_scratch, chunk, &wr, nullptr) && wr == chunk;
         off += chunk;
@@ -1522,6 +1537,8 @@ static void usage() {
            "  --clip N       replay length in seconds: 15, 30, 60, 120 or 300 (default 30)\n"
            "  --hotkey K     save hotkey, e.g. ctrl+shift+f9 (default) or alt+f10\n"
            "  --autosave N   test helper: save one clip automatically after N seconds\n"
+           "  --buffer M     replay buffer storage: auto (default; SSD at 4K or for clips over 60 s), ram or disk\n"
+           "  --buffer-dir D folder for the SSD buffer file (default %%LOCALAPPDATA%%\\Papyrus\\buffer)\n"
            "  --game-pid N   record this process's sound as the \"Game\" track (Spotify and Discord get their own; nothing else is recorded)\n"
            "  --mic          also record the default microphone as a separate track\n"
            "  --no-audio     video only\n"
@@ -1582,6 +1599,8 @@ int wmain(int argc, wchar_t** argv) {
         else if (is(L"--tray")) g_cfg.tray = true;
         else if (is(L"--no-hotkey")) g_cfg.noHotkey = true;
         else if (is(L"--game-pid")) g_cfg.gamePid = (DWORD)num(1, 0x7fffffff);
+        else if (is(L"--buffer") && i + 1 < argc) { ++i; g_cfg.bufferMode = !wcscmp(argv[i], L"ram") ? 1 : !wcscmp(argv[i], L"disk") ? 2 : 0; }
+        else if (is(L"--buffer-dir") && i + 1 < argc) wcsncpy(g_cfg.bufferDir, argv[++i], MAX_PATH - 1);
         else if (is(L"--window") && i + 1 < argc) g_cfg.window = (HWND)(uintptr_t)wcstoull(argv[++i], nullptr, 10);
         else if (is(L"--mic")) g_cfg.mic = true;
         else if (is(L"--no-audio")) g_cfg.noAudio = true;
@@ -1739,10 +1758,49 @@ int wmain(int argc, wchar_t** argv) {
     if (!g_timer) { timeBeginPeriod(1); g_timer = CreateWaitableTimerW(nullptr, TRUE, nullptr); }
 
     if (g_cfg.replay) {
-        // One slab for the whole buffer, allocated once: (clip + 2 s spare) at the target bitrate plus 15 % headroom.
+        // The buffer: (clip + 2 s spare) at the target bitrate plus 15 % headroom, allocated once.
+        // In RAM it is one slab. On the SSD it is one pre-sized file with a 32 MB staging ring in RAM.
         g_slabBytes = papyrusSlabBytes(g_cfg.bitrateMbps, g_cfg.clip);
-        uint8_t* slab = (uint8_t*)VirtualAlloc(nullptr, (SIZE_T)g_slabBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        if (!slab) fatal("Could not allocate the %llu MB replay buffer. Choose a shorter --clip.", (unsigned long long)(g_slabBytes >> 20));
+        uint8_t* slab = nullptr;
+        const bool wantDisk = g_cfg.bufferMode == 2 || (g_cfg.bufferMode == 0 && (g_encH >= 2160 || g_cfg.clip > 60));
+        if (wantDisk) {
+            wchar_t dir[MAX_PATH];
+            if (g_cfg.bufferDir[0]) wcscpy(dir, g_cfg.bufferDir);
+            else swprintf(dir, MAX_PATH, L"%ls\\buffer", dataDir);
+            SHCreateDirectoryExW(nullptr, dir, nullptr);
+            // leftovers from a recorder that was killed: open files cannot be deleted, so this never touches a running one
+            wchar_t pattern[MAX_PATH], stale[MAX_PATH];
+            swprintf(pattern, MAX_PATH, L"%ls\\replay-*.buf", dir);
+            WIN32_FIND_DATAW fd;
+            HANDLE fh = FindFirstFileW(pattern, &fd);
+            if (fh != INVALID_HANDLE_VALUE) {
+                do { swprintf(stale, MAX_PATH, L"%ls\\%ls", dir, fd.cFileName); DeleteFileW(stale); } while (FindNextFileW(fh, &fd));
+                FindClose(fh);
+            }
+            wchar_t path[MAX_PATH];
+            swprintf(path, MAX_PATH, L"%ls\\replay-%lu.buf", dir, GetCurrentProcessId());
+            char err[200] = "";
+            ULARGE_INTEGER freeBytes{};
+            const uint64_t need = g_slabBytes + (1ull << 30);          // keep at least 1 GB free for everything else
+            if (GetDiskFreeSpaceExW(dir, &freeBytes, nullptr, nullptr) && freeBytes.QuadPart < need)
+                snprintf(err, sizeof err, "not enough free space: the buffer needs %llu MB plus 1 GB to spare", (unsigned long long)(g_slabBytes >> 20));
+            else if (g_disk.open(path, g_slabBytes, 32ull << 20, err, sizeof err)) {
+                g_onDisk = true;
+                g_slabBytes = g_disk.cap;
+                g_replay.store = &g_disk;
+                logf("Replay buffer on the SSD: %llu MB file in %ls, %llu MB in memory\n", (unsigned long long)(g_disk.cap >> 20), dir,
+                     (unsigned long long)(g_disk.stageCap >> 20));
+            }
+            if (!g_onDisk) {
+                g_disk.close();
+                if (g_cfg.bufferMode == 2) fatal("Could not put the replay buffer on the SSD (%ls): %s. Pick another folder or use memory.", dir, err);
+                logf("note: SSD buffer not possible (%s) - using memory instead\n", err);
+            }
+        }
+        if (!g_onDisk) {
+            slab = (uint8_t*)VirtualAlloc(nullptr, (SIZE_T)g_slabBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            if (!slab) fatal("Could not allocate the %llu MB replay buffer. Choose a shorter clip or put the buffer on the SSD.", (unsigned long long)(g_slabBytes >> 20));
+        }
         const uint64_t maxVideo = (uint64_t)(g_cfg.clip + 6) * (uint64_t)g_cfg.fps;
         const uint64_t maxAudio = (uint64_t)(g_cfg.clip + 6) * 50;      // 46.9 AAC frames per second per track
         const uint64_t maxPkts = maxVideo + maxAudio * aud::MAX_TRACKS;
@@ -2019,7 +2077,9 @@ int wmain(int argc, wchar_t** argv) {
     logf("  CPU average           : %.2f %% of total CPU (%d logical cores)   budget <= 2.00   %s\n", cpuAvg, ncpu, verdict(cpuAvg <= 2.0));
     logf("  RAM peak (%s) : %.1f MB   budget <= %.0f%s   %s\n", ramExact ? "private working set" : "working set       ",
          peakRam, ramBudget, g_cfg.replay ? " (100 + buffer)" : "", verdict(peakRam <= ramBudget));
-    if (g_cfg.replay) logf("  Engine RAM without the buffer : about %.1f MB\n", peakRam - (double)(g_replay.byteHead < g_slabBytes ? g_replay.byteHead : g_slabBytes) / 1048576.0);
+    if (g_cfg.replay && g_onDisk) logf("  Replay buffer                 : on the SSD (%llu MB file, %llu MB in memory, disk waits %llu)\n",
+                                       (unsigned long long)(g_disk.cap >> 20), (unsigned long long)(g_disk.stageCap >> 20), (unsigned long long)g_disk.stalls.load());
+    else if (g_cfg.replay) logf("  Engine RAM without the buffer : about %.1f MB\n", peakRam - (double)(g_replay.byteHead < g_slabBytes ? g_replay.byteHead : g_slabBytes) / 1048576.0);
     if (nGpu) logf("  App GPU 3D usage      : avg %.2f %%, peak %.2f %%   budget <= 3.00 avg   %s\n", sum3d / nGpu, peak3d, verdict(sum3d / nGpu <= 3.0));
     else logf("  App GPU 3D usage      : not available here - read it from Task Manager (see the test list)\n");
     if (nGpu) logf("  App video-encode load : avg %.1f %% (this is the NVENC block doing the work - expected to be high)\n", sumVe / nGpu);
