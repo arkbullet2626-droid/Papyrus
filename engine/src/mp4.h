@@ -1,4 +1,4 @@
-// Papyrus - small self-contained MP4 writer: one HEVC or AV1 video track plus up to 4 AAC audio tracks (no third-party code).
+// Papyrus - small self-contained MP4 writer: one HEVC or AV1 video track plus up to 5 AAC audio tracks (no third-party code).
 //
 // Two ways to use it, both without any allocation after init():
 //   streaming (manual recording):  ftyp | mdat (frames as they arrive) | moov (index, written at the end)
@@ -73,7 +73,7 @@ static inline uint32_t videoToSample(const uint8_t* p, uint32_t n, HevcParamSets
 }
 
 struct Mp4Mux {
-    enum { FTYP_LEN = 28, MDAT_HDR_LEN = 16, MAX_TRACKS = 5, AUDIO_RATE = 48000, AUDIO_FRAME = 1024 };
+    enum { FTYP_LEN = 28, MDAT_HDR_LEN = 16, MAX_TRACKS = 6, AUDIO_RATE = 48000, AUDIO_FRAME = 1024 };
 
     // Track 0 is video. Tracks 1.. are audio. Every sample is its own chunk, so samples of different tracks can
     // sit in the file in any order (they are stored in the order they were recorded).
@@ -171,7 +171,9 @@ struct Mp4Mux {
     // Builds the index into the internal buffer. dataStart = absolute file offset of the first sample byte.
     // Returns its length, or 0 if there is nothing to write.
     uint32_t buildMoov(const HevcParamSets& ps, uint64_t dataStart) {
-        if (!tr[0].n || !ps.complete()) return 0;
+        bool any = false;                                    // audio-only files (editor previews) have no video track
+        for (int t = 1; t < MAX_TRACKS; t++) any = any || tr[t].n;
+        if (tr[0].n ? !ps.complete() : !any) return 0;
         W w{ moov, 0 };
         uint32_t durMovie = 0;
         for (int t = 0; t < MAX_TRACKS; t++) if (tr[t].n && trackDurationMs(t) > durMovie) durMovie = trackDurationMs(t);

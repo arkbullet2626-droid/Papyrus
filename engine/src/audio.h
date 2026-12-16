@@ -52,6 +52,7 @@ typedef void (*LogFn)(const char* fmt, ...);
 
 struct Config {
     DWORD    gamePid = 0;        // 0 = no game track
+    DWORD  (*findGame)() = nullptr;  // whole-screen mode: returns the fullscreen game running now (0 = none), asked every 3 s
     bool     mic = false;
     PacketFn onPacket = nullptr;
     LogFn    log = nullptr;
@@ -330,6 +331,7 @@ static void scanApps() {
             closeTrack(t);
         }
     }
+    if (!g_tracks[SLOT_GAME].active && g_cfg.findGame) { const DWORD pid = g_cfg.findGame(); if (pid) openSlot(SLOT_GAME, pid); }
     if (!g_tracks[SLOT_SPOTIFY].active) { const DWORD pid = findAppRoot(spotify, 1); if (pid) openSlot(SLOT_SPOTIFY, pid); }
     if (!g_tracks[SLOT_DISCORD].active) { const DWORD pid = findAppRoot(discord, 3); if (pid) openSlot(SLOT_DISCORD, pid); }
 }

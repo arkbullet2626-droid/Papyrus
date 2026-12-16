@@ -64,6 +64,17 @@ public sealed partial class SettingsPage : Page
         DefaultDirButton.IsEnabled = !string.IsNullOrWhiteSpace(s.BufferDir);
     }
 
+    /// <summary>Opens the AV1 Video Extension in the Microsoft Store app, or on the Store website if that does not open.</summary>
+    private void GetAv1_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (string target in new[] { "ms-windows-store://pdp/?ProductId=9MVZQVXJBQ9V", "https://apps.microsoft.com/detail/9MVZQVXJBQ9V" })
+        {
+            try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); return; }
+            catch { }
+        }
+        App.Window?.ShowStatus("Could not open the Microsoft Store. Search the Store for \"AV1 Video Extension\".", true);
+    }
+
     private void CodecBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading) return;

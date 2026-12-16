@@ -28,7 +28,7 @@ public sealed partial class EditorPage : Page
         MixBox.IsChecked = Engine.GetFlag("mix_on_save", false);
         _mixReady = true;
         _timer.Tick += Timer_Tick;
-        Unloaded += (_, _) => { _timer.Stop(); _playingSelection = false; try { Player.MediaPlayer?.Pause(); } catch { } Player.Source = null; };
+        Unloaded += (_, _) => { _timer.Stop(); _playingSelection = false; try { Player.MediaPlayer?.Pause(); } catch { } Player.Source = null; CloseTrackPlayers(); };
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -44,7 +44,9 @@ public sealed partial class EditorPage : Page
     {
         public int Number;                 // 1-based sound track number in the clip
         public string Name = "";
-        public RadioButton Listen = null!;
+        public CheckBox Listen = null!;     // hear this track in the preview (all on to start with)
+        public MediaPlayer? Audio;          // this track on its own, kept in step with the picture
+        public double Offset;              // where the track starts relative to the picture, in seconds
         public CheckBox Keep = null!;
         public RangeBar Bar = null!;
         public TextBlock Mode = null!;
@@ -103,6 +105,7 @@ public sealed partial class EditorPage : Page
         _loading = true;
         _playingSelection = false;
         _clipPath = path;
+        CloseTrackPlayers();
         _tracks.Clear();
         TracksPanel.Children.Clear();
         SetEditorEnabled(false);
@@ -136,7 +139,10 @@ public sealed partial class EditorPage : Page
             else if (key == "audio")
             {
                 string[] parts = val.Split('|');
-                if (parts.Length >= 2) AddTrackRow(int.Parse(parts[0], CultureInfo.InvariantCulture), parts[1]);
+                if (parts.Length < 2 || parts[1] == "All sound") continue;   // made from the other tracks when saving
+                double emptyMs = parts.Length > 3 ? double.Parse(parts[3], CultureInfo.InvariantCulture) : 0;
+                double skip = parts.Length > 4 ? double.Parse(parts[4], CultureInfo.InvariantCulture) : 0;
+                AddTrackRow(int.Parse(parts[0], CultureInfo.InvariantCulture), parts[1], emptyMs / 1000.0 - skip / 48000.0);
             }
         }
         NoTracksLabel.Visibility = _tracks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -150,8 +156,13 @@ public sealed partial class EditorPage : Page
 
         _item = new MediaPlaybackItem(MediaSource.CreateFromUri(new Uri(path)));
         Player.Source = _item;
+        HookMainPlayer();
         SetEditorEnabled(true);
         _loading = false;
+
+        // Every track can be heard at once: each one plays from its own small file, in step with the picture.
+        await OpenTrackPlayersAsync(path);
+        if (_clipPath != path) return;
 
         // Waveforms arrive a moment later; the editor is usable meanwhile.
         var peaks = await Engine.PeaksAsync(path);
@@ -160,9 +171,9 @@ public sealed partial class EditorPage : Page
             if (peaks.TryGetValue(t.Number, out byte[]? data)) t.Bar.SetPeaks(data);
     }
 
-    private void AddTrackRow(int number, string name)
+    private void AddTrackRow(int number, string name, double offset)
     {
-        var row = new TrackRow { Number = number, Name = name };
+        var row = new TrackRow { Number = number, Name = name, Offset = offset };
         var color = TrackColors[_tracks.Count % TrackColors.Length];
 
         var header = new Grid { ColumnSpacing = 16 };
@@ -173,12 +184,18 @@ public sealed partial class EditorPage : Page
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var title = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-        row.Listen = new RadioButton { Content = "Listen", GroupName = "ListenTrack", IsChecked = _tracks.Count == 0, MinWidth = 0, Tag = _tracks.Count };
-        row.Listen.Checked += Listen_Checked;
+        row.Listen = new CheckBox { Content = "Listen", IsChecked = true, MinWidth = 0 };
+        row.Listen.Checked += (_, _) => { if (row.Audio != null) row.Audio.IsMuted = false; };
+        row.Listen.Unchecked += (_, _) => { if (row.Audio != null) row.Audio.IsMuted = true; };
         row.Keep = new CheckBox { Content = "Keep", IsChecked = true, MinWidth = 0 };
         var volumeLabel = new TextBlock { Text = "Volume 100%", VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
         row.Volume = new Slider { Minimum = 0, Maximum = 200, Value = 100, StepFrequency = 5, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 320, HorizontalAlignment = HorizontalAlignment.Stretch };
-        row.Volume.ValueChanged += (s, _) => { if (s is Slider sl) volumeLabel.Text = string.Format(CultureInfo.InvariantCulture, "Volume {0:0}%", sl.Value); };
+        row.Volume.ValueChanged += (s, _) =>
+        {
+            if (s is not Slider sl) return;
+            volumeLabel.Text = string.Format(CultureInfo.InvariantCulture, "Volume {0:0}%", sl.Value);
+            if (row.Audio != null) row.Audio.Volume = Math.Min(1.0, sl.Value / 100.0);   // the preview can't go above 100 %; the saved clip can
+        };
 
         Grid.SetColumn(title, 0); Grid.SetColumn(row.Listen, 1); Grid.SetColumn(row.Keep, 2); Grid.SetColumn(volumeLabel, 3); Grid.SetColumn(row.Volume, 4);
         header.Children.Add(title); header.Children.Add(row.Listen); header.Children.Add(row.Keep); header.Children.Add(volumeLabel); header.Children.Add(row.Volume);
@@ -201,14 +218,92 @@ public sealed partial class EditorPage : Page
         _tracks.Add(row);
     }
 
-    private void Listen_Checked(object sender, RoutedEventArgs e)
+    // ---------------------------------------------------------------------------------------------------------
+    // Hearing every track at once
+    // ---------------------------------------------------------------------------------------------------------
+    private string? _previewDir;
+    private bool _trackPlayersOn;
+
+    private async Task OpenTrackPlayersAsync(string path)
     {
-        try
+        if (_tracks.Count == 0) return;
+        // A fresh folder each time: files of the previous clip may still be held for a moment by the old players.
+        string root = Path.Combine(Engine.DataDir, "preview");
+        try { foreach (var d in Directory.Exists(root) ? Directory.GetDirectories(root) : Array.Empty<string>()) try { Directory.Delete(d, true); } catch { } } catch { }
+        string dir = Path.Combine(root, DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(dir);
+        int code = await Engine.RunAsync(new[] { "--extract-audio", path, "--outdir", dir });
+        if (_clipPath != path) return;
+        if (code != 0) return;                              // the picture's own sound plays instead
+        _previewDir = dir;
+        foreach (var t in _tracks)
         {
-            if (sender is RadioButton rb && rb.Tag is int index && _item != null && index < _item.AudioTracks.Count)
-                _item.AudioTracks.SelectedIndex = index;
+            string file = Path.Combine(dir, $"track-{t.Number}.m4a");
+            if (!File.Exists(file)) continue;
+            var mp = new MediaPlayer { AutoPlay = false, IsMuted = t.Listen.IsChecked != true, Volume = Math.Min(1.0, t.Volume.Value / 100.0) };
+            mp.Source = MediaSource.CreateFromUri(new Uri(file));
+            t.Audio = mp;
         }
-        catch (Exception ex) { App.Window?.ShowStatus("Could not switch the sound track: " + ex.Message, true); }
+        _trackPlayersOn = _tracks.Any(t => t.Audio != null);
+        if (_trackPlayersOn && Player.MediaPlayer != null)
+        {
+            Player.MediaPlayer.IsMuted = true;              // the tracks play the sound now
+            Player.TransportControls.IsVolumeButtonVisible = false;   // volume is per track, below
+        }
+        SyncTrackPlayers(true);
+    }
+
+    private void CloseTrackPlayers()
+    {
+        _trackPlayersOn = false;
+        foreach (var t in _tracks)
+        {
+            if (t.Audio == null) continue;
+            try { t.Audio.Pause(); t.Audio.Source = null; t.Audio.Dispose(); } catch { }
+            t.Audio = null;
+        }
+        if (Player.MediaPlayer != null) Player.MediaPlayer.IsMuted = false;
+        try { Player.TransportControls.IsVolumeButtonVisible = true; } catch { }
+    }
+
+    private MediaPlaybackSession? _hookedSession;
+    private void HookMainPlayer()
+    {
+        var session = Player.MediaPlayer?.PlaybackSession;
+        if (session == null || ReferenceEquals(session, _hookedSession)) return;
+        _hookedSession = session;
+        session.PlaybackStateChanged += (_, _) => DispatcherQueue.TryEnqueue(() => SyncTrackPlayers(true));
+        session.SeekCompleted += (_, _) => DispatcherQueue.TryEnqueue(() => SyncTrackPlayers(true));
+    }
+
+    /// <summary>
+    /// Keeps each track's player on the picture's clock: same play/pause, same position (shifted by where the track
+    /// starts). hard = after play, pause or a seek; otherwise only a drift of more than 80 ms is corrected.
+    /// </summary>
+    private void SyncTrackPlayers(bool hard)
+    {
+        if (!_trackPlayersOn || Player.MediaPlayer?.PlaybackSession == null) return;
+        var main = Player.MediaPlayer.PlaybackSession;
+        bool playing = main.PlaybackState == MediaPlaybackState.Playing;
+        double now = main.Position.TotalSeconds;
+        foreach (var t in _tracks)
+        {
+            if (t.Audio?.PlaybackSession == null) continue;
+            var s = t.Audio.PlaybackSession;
+            double target = now - t.Offset;
+            try
+            {
+                if (!playing || target < 0 || target >= s.NaturalDuration.TotalSeconds && s.NaturalDuration > TimeSpan.Zero)
+                {
+                    if (s.PlaybackState == MediaPlaybackState.Playing) t.Audio.Pause();
+                    if (hard) s.Position = TimeSpan.FromSeconds(Math.Max(0, target));
+                    continue;
+                }
+                if (hard || Math.Abs(s.Position.TotalSeconds - target) > 0.08) s.Position = TimeSpan.FromSeconds(target);
+                if (s.PlaybackState != MediaPlaybackState.Playing) t.Audio.Play();
+            }
+            catch { }
+        }
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -266,6 +361,7 @@ public sealed partial class EditorPage : Page
         double now = Position.TotalSeconds;
         _videoBar.SetPlayhead(now);
         foreach (var t in _tracks) t.Bar.SetPlayhead(now);
+        SyncTrackPlayers(false);
         if (_playingSelection && now >= _videoBar.End)
         {
             Player.MediaPlayer.Pause();

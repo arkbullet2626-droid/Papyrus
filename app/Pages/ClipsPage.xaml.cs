@@ -20,7 +20,7 @@ namespace Papyrus.Pages;
 /// <summary>
 /// The clip library: a card per clip with its thumbnail. The list follows the clips folder by itself, so a clip
 /// saved with the hotkey (or deleted in Explorer) shows up or disappears without a refresh.
-/// Hovering a card for two seconds plays it silently inside the card. Clicking a card opens it in the editor.
+/// Hovering a card for 1.5 seconds plays it silently inside the card. Clicking a card opens it in the editor.
 /// Right-clicking a card selects it; while anything is selected, a click adds or removes a card instead.
 /// </summary>
 public sealed partial class ClipsPage : Page
@@ -53,7 +53,7 @@ public sealed partial class ClipsPage : Page
     private readonly Dictionary<string, Card> _cards = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _selected = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _firstSeen = new(StringComparer.OrdinalIgnoreCase);
-    private readonly DispatcherTimer _hoverTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer _hoverTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private readonly DispatcherTimer _syncTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private FileSystemWatcher? _watcher;
     private Card? _hoverCard;
@@ -562,7 +562,7 @@ public sealed partial class ClipsPage : Page
         if (!ReferenceEquals(_hoverCard, card)) StopPreview();
         _hoverCard = card;
         _hoverTimer.Stop();
-        _hoverTimer.Start();                       // two seconds from now, if the pointer is still here
+        _hoverTimer.Start();                       // 1.5 seconds from now, if the pointer is still here
     }
 
     private void Card_PointerExited(object sender, PointerRoutedEventArgs e)

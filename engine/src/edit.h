@@ -269,7 +269,7 @@ static inline bool writeInfo(const PathChar* in, const PathChar* out, std::strin
     fprintf(o, "width=%u\nheight=%u\nfps=%u\nframes=%u\ndurationMs=%.0f\nkeyframes=%u\n", v.width, v.height, nominalFps(v),
             (unsigned)v.sizes.size(), seconds * 1000.0, (unsigned)v.sync.size());
     for (size_t i = 1; i < c.tracks.size(); i++)
-        fprintf(o, "audio=%u|%s|%.0f|%u\n", (unsigned)i, c.tracks[i].name, audioDurationMs(c.tracks[i]), c.tracks[i].emptyMs);
+        fprintf(o, "audio=%u|%s|%.0f|%u|%u\n", (unsigned)i, c.tracks[i].name, audioDurationMs(c.tracks[i]), c.tracks[i].emptyMs, c.tracks[i].skipSamples);
     fclose(o);
     return true;
 }
@@ -279,6 +279,47 @@ typedef bool (*DecodeFn)(const std::vector<std::vector<uint8_t>>& in, std::vecto
 
 // Writes the loudness outline of every sound track for the editor's waveforms: one line per track,
 // "track=<n>|<hex>", where hex is `buckets` bytes (0-255 peak level) spread evenly over the clip's full length.
+// Editor preview: every sound track as its own small audio-only file, "<dir>/track-<n>.m4a", packets copied as they
+// are with no edit list (the app lines each one up itself using the emptyMs / skipSamples that --info reports).
+static inline bool extractAudio(const PathChar* in, const PathChar* dir, std::string& err) {
+    Clip c;
+    if (!load(in, c, err)) return false;
+    std::vector<uint8_t> buf;
+    for (size_t i = 1; i < c.tracks.size(); i++) {
+        const InTrack& a = c.tracks[i];
+        if (a.sizes.empty()) continue;
+        Mp4Mux m;
+        if (!m.init(0, a.sizes.size(), 16, 16, 30)) { err = "out of memory"; return false; }
+        uint64_t rel = 0;
+        for (uint32_t sz : a.sizes) { m.add(1, sz, false, rel); rel += sz; }
+        m.setName(1, a.name);
+        HevcParamSets none;
+        uint32_t moovLen = m.moovLength(none);
+        const uint64_t dataStart = (uint64_t)Mp4Mux::FTYP_LEN + moovLen + Mp4Mux::MDAT_HDR_LEN;
+        moovLen = m.buildMoov(none, dataStart);
+        PathChar path[1024];
+#ifdef _WIN32
+        swprintf(path, 1024, L"%ls\\track-%u.m4a", dir, (unsigned)i);
+#else
+        snprintf(path, sizeof path, "%s/track-%u.m4a", dir, (unsigned)i);
+#endif
+        FILE* o = openFile(path, L"wb");
+        if (!o) { err = "could not write a preview sound file"; return false; }
+        uint8_t hdr[64];
+        bool ok = fwrite(hdr, 1, Mp4Mux::writeFtyp(hdr), o) == Mp4Mux::FTYP_LEN;
+        ok = ok && fwrite(m.moov, 1, moovLen, o) == moovLen;
+        ok = ok && fwrite(hdr, 1, Mp4Mux::writeMdatHeader(hdr, rel), o) == Mp4Mux::MDAT_HDR_LEN;
+        for (size_t k = 0; ok && k < a.sizes.size(); k++) {
+            buf.resize(a.sizes[k]);
+            ok = !PAPYRUS_FSEEK(c.f, (long long)a.offs[k], SEEK_SET) && fread(buf.data(), 1, buf.size(), c.f) == buf.size() &&
+                 fwrite(buf.data(), 1, buf.size(), o) == buf.size();
+        }
+        fclose(o);
+        if (!ok) { err = "could not copy a sound track for the preview"; return false; }
+    }
+    return true;
+}
+
 static inline bool writePeaks(const PathChar* in, const PathChar* out, int buckets, DecodeFn decode, std::string& err) {
     Clip c;
     if (!load(in, c, err)) return false;
@@ -389,6 +430,7 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
         const TrackEdit e = (int)(i - 1) < nEdits ? edits[i - 1] : TrackEdit{};
         if (!e.keep || e.gainPercent <= 0) continue;
         const InTrack& a = c.tracks[i];
+        if (!strcmp(a.name, "All sound")) continue;                              // made from the others; rebuilt below
         double t0 = e.startMs < 0 ? vStart : e.startMs / 1000.0;
         double t1 = e.endMs < 0 ? vEnd : e.endMs / 1000.0;
         const double trackStart = a.emptyMs / 1000.0, trackEnd = audioDurationMs(a) / 1000.0;
@@ -421,9 +463,12 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
     const std::vector<uint8_t> origPrefix = (inband && !v.inband) ? paramSetPrefix(v.ps) : std::vector<uint8_t>();
     const std::vector<uint8_t> blackPrefix = (inband && haveBlack) ? paramSetPrefix(blackPs) : std::vector<uint8_t>();
 
-    struct OutAudio { int src; int64_t first, count; uint32_t emptyMs, skip; uint64_t play; int gain; std::string name; std::vector<std::vector<uint8_t>> re; };
+    struct OutAudio { int src; int64_t first, count; uint32_t emptyMs, skip, skip0; uint64_t play; int gain; std::string name; std::vector<std::vector<uint8_t>> re; };
     std::vector<OutAudio> outs;
     const bool mixing = mix && (wants.size() > 1 || (wants.size() == 1 && wants[0].e.gainPercent != 100));
+    // Not mixing into one: with two or more kept tracks, an "All sound" blend still goes first, for players that only
+    // play the first track. Skipped quietly where decoding is not available.
+    const bool allSound = !mixing && wants.size() > 1 && tools.decode && tools.encode;
     for (const Want& w : wants) {
         const InTrack& a = c.tracks[(size_t)w.src];
         const double trackStart = a.emptyMs / 1000.0;
@@ -437,6 +482,7 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
         OutAudio o;
         o.src = w.src; o.first = first; o.count = last - first + 1; o.gain = w.e.gainPercent; o.name = a.name;
         o.skip = (uint32_t)(p0 - first * (int64_t)F);
+        o.skip0 = o.skip;                                                        // before any re-encode (the mix reads the originals)
         o.play = (uint64_t)(p1 - p0);
         o.emptyMs = (uint32_t)((w.t0 - movieStart) * 1000.0 + 0.5);
         if (!mixing && w.e.gainPercent != 100) {
@@ -455,7 +501,7 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
     }
 
     // Blend the kept tracks into one: decode each, add them up where they belong on the new clip's timeline, encode once.
-    if (mixing) {
+    if (mixing || allSound) {
         if (!tools.decode || !tools.encode) { err = "mixing sound tracks is not available here"; return false; }
         const size_t total = (size_t)((movieEnd - movieStart) * R + 0.5);
         std::vector<int32_t> sum(total * 2, 0);
@@ -471,7 +517,7 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
             uint32_t missing = 0;
             if (!tools.decode(src, pcm, &missing)) { err = "could not decode a sound track for mixing"; return false; }
             const int64_t frames = (int64_t)(pcm.size() / 2);
-            const int64_t from = (int64_t)o.skip - (int64_t)missing;             // first wanted frame in the decoded stream
+            const int64_t from = (int64_t)o.skip0 - (int64_t)missing;            // first wanted frame in the decoded stream
             const int64_t at = (int64_t)(o.emptyMs / 1000.0 * R + 0.5);          // where it starts in the mix
             for (int64_t j = 0; j < (int64_t)o.play; j++) {
                 const int64_t d = from + j, m = at + j;
@@ -491,13 +537,14 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
             mixed[i] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
         }
         OutAudio one;
-        one.src = outs.empty() ? 1 : outs[0].src; one.first = 0; one.count = 0; one.emptyMs = 0; one.gain = 100; one.name = "Mixed";
+        one.src = outs.empty() ? 1 : outs[0].src; one.first = 0; one.count = 0; one.emptyMs = 0; one.gain = 100;
+        one.name = mixing ? "Mixed" : "All sound";
         uint32_t delay = 0;
         if (!tools.encode(mixed, one.re, &delay) || one.re.empty()) { err = "could not encode the mixed sound track"; return false; }
-        one.skip = delay;
+        one.skip = one.skip0 = delay;
         one.play = total;
-        outs.clear();
-        outs.push_back(std::move(one));
+        if (mixing) outs.clear();
+        outs.insert(outs.begin(), std::move(one));               // first, so players that play one track play this
     }
 
     // The video, in order: black lead, hidden lead-in frames (keyframe up to the cut), the shown frames, black tail.

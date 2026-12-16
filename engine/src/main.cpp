@@ -29,6 +29,7 @@
 #include <cstdarg>
 #include <cstring>
 #include <cwchar>
+#include <cmath>
 #include <cwctype>
 #include <clocale>
 
@@ -146,6 +147,7 @@ struct Settings {
     wchar_t  infoIn[MAX_PATH] = L"";   // --info FILE: describe a clip into --out
     wchar_t  editIn[MAX_PATH] = L"";   // --edit FILE: trim a clip into --out
     wchar_t  peaksIn[MAX_PATH] = L"";  // --peaks FILE: write each sound track's loudness outline into --out
+    wchar_t  extractIn[MAX_PATH] = L"";  // --extract-audio FILE: every sound track as track-<n>.m4a into --outdir
     long long editStart  = 0, editEnd = -1;
     bool     editMix     = false;      // --mix: blend the kept sound tracks into one
     edit::TrackEdit edits[4];
@@ -1349,9 +1351,81 @@ static void clipSourceName(wchar_t* out, size_t cap) {
     if (!out[0]) wcsncpy(out, L"Desktop", cap);
 }
 
+// Whole-screen mode has no game handed over at start: the game's sound track follows whichever fullscreen game is
+// running (the one in front if it is fullscreen, else any fullscreen game on the main monitor).
+static DWORD currentGamePid() {
+    HWND w = GetForegroundWindow();
+    if (!ctl::isFullscreenApp(w)) { w = nullptr; EnumWindows(ctl::findFullscreenProc, (LPARAM)&w); }
+    DWORD pid = 0;
+    if (w) GetWindowThreadProcessId(w, &pid);
+    return pid == GetCurrentProcessId() ? 0 : pid;
+}
+
+// Copies [off, off+n) of the replay buffer (n <= SCRATCH_BYTES): from RAM, or the SSD buffer's staging memory, or
+// its file. Returns false if that part has been overwritten already. *got = bytes copied (may be less than n when the
+// file part ends; call again for the rest).
+static bool readReplay(uint64_t off, uint8_t* dst, uint32_t n, uint32_t* got) {
+    EnterCriticalSection(&g_replayLock);                     // held only for one copy, so the encoder never waits long
+    bool ok = g_replay.read(off, dst, n);
+    LeaveCriticalSection(&g_replayLock);
+    if (ok) { *got = n; return true; }
+    if (!g_onDisk) return false;
+    // Older than the staging memory: read it from the buffer file, outside the lock. The file read itself checks
+    // that nothing newer was written over it meanwhile.
+    const uint64_t fl = g_disk.flushed.load();
+    if (off >= fl) return false;
+    if (fl - off < n) n = (uint32_t)(fl - off);
+    if (!g_disk.readFile(off, dst, n)) return false;
+    *got = n;
+    return true;
+}
+
+// "All sound": every audio track of the clip blended into one, put first in the file, because Windows Media Player,
+// Discord, phones and most other players only ever play the first audio track. The separate tracks stay after it
+// for the editor. One packet list per track; starts[t] is where track t begins relative to the first video frame
+// (100 ns units, negative = before it). Returns false (and the clip is saved without it) if anything fails.
+struct AudioPkt { uint64_t off; uint32_t size; };
+static bool buildAllSound(const std::vector<AudioPkt>* tracks, const int64_t* starts, int nTracks, uint64_t totalFrames,
+                          std::vector<std::vector<uint8_t>>& out, uint32_t* delay) {
+    const double R = Mp4Mux::AUDIO_RATE;
+    std::vector<int32_t> sum((size_t)totalFrames * 2, 0);
+    int used = 0;
+    for (int t = 0; t < nTracks; t++) {
+        if (tracks[t].empty()) continue;
+        std::vector<std::vector<uint8_t>> pk(tracks[t].size());
+        for (size_t i = 0; i < pk.size(); i++) {
+            pk[i].resize(tracks[t][i].size);
+            uint32_t got = 0;
+            if (!readReplay(tracks[t][i].off, pk[i].data(), tracks[t][i].size, &got) || got != tracks[t][i].size) return false;
+        }
+        std::vector<int16_t> pcm;
+        uint32_t missing = 0;
+        if (!aud::decodeTrack(pk, pcm, &missing)) return false;
+        const int64_t at = (int64_t)llround((double)starts[t] * R / 1e7);   // where sample 0 of this track lands
+        const int64_t frames = (int64_t)(pcm.size() / 2);
+        for (int64_t m = at < 0 ? 0 : at; m < (int64_t)totalFrames; m++) {
+            const int64_t d = m - at - (int64_t)missing;
+            if (d < 0) continue;
+            if (d >= frames) break;
+            sum[(size_t)m * 2] += pcm[(size_t)d * 2];
+            sum[(size_t)m * 2 + 1] += pcm[(size_t)d * 2 + 1];
+        }
+        used++;
+    }
+    if (used < 2) return false;
+    int64_t peak = 0;                                        // too loud together: turn the mix down just enough
+    for (int32_t x : sum) { const int64_t ax = x < 0 ? -(int64_t)x : x; if (ax > peak) peak = ax; }
+    const double scale = peak > 32000 ? 32000.0 / (double)peak : 1.0;
+    std::vector<int16_t> mixed(sum.size());
+    for (size_t i = 0; i < sum.size(); i++) mixed[i] = (int16_t)(sum[i] * scale);
+    return aud::encodeTrack(mixed, out, delay) && !out.empty();
+}
+
 // Writes the last g_cfg.clip seconds from the replay ring to a faststart MP4. No re-encode: packets are copied as they are.
 static void saveClip() {
     const int64_t t0 = qpc();
+    static std::vector<AudioPkt> audioPkts[Mp4Mux::MAX_TRACKS];   // kept between saves, so their memory is reused
+    int64_t audioStart[Mp4Mux::MAX_TRACKS];
     uint64_t off = 0, end = 0;
     bool have = false;
     EnterCriticalSection(&g_replayLock);
@@ -1362,18 +1436,23 @@ static void saveClip() {
         off = g_replay.at(startPkt).off;
         end = g_replay.at(endPkt - 1).off + g_replay.at(endPkt - 1).size;
         const int64_t videoStart = g_replay.at(startPkt).t;
-        int64_t audioStart[Mp4Mux::MAX_TRACKS];
-        for (int t = 0; t < Mp4Mux::MAX_TRACKS; t++) audioStart[t] = -1;
+        // File tracks: 0 video, 1 "All sound" (made below), 2.. the recorded sound tracks (ring track 1.. + 1).
+        for (int t = 0; t < Mp4Mux::MAX_TRACKS; t++) { audioStart[t] = -1; audioPkts[t].clear(); }
         for (uint64_t i = startPkt; i < endPkt; i++) {
             const ReplayRing::Pkt& p = g_replay.at(i);
-            if (p.track >= Mp4Mux::MAX_TRACKS) continue;
-            g_mp4.add(p.track, p.size, p.key != 0, p.off - off);
-            if (p.track && audioStart[p.track] < 0) audioStart[p.track] = p.t;
+            const int ft = p.track ? p.track + 1 : 0;
+            if (ft >= Mp4Mux::MAX_TRACKS) continue;
+            g_mp4.add(ft, p.size, p.key != 0, p.off - off);
+            if (ft) {
+                if (audioStart[ft] < 0) audioStart[ft] = p.t;
+                audioPkts[ft].push_back({ p.off, p.size });
+            }
         }
         // Line each audio track up with the first video frame: delay it, or skip its first few samples.
-        for (int t = 1; t < Mp4Mux::MAX_TRACKS; t++) {
+        for (int t = 2; t < Mp4Mux::MAX_TRACKS; t++) {
             if (audioStart[t] < 0) continue;
             const int64_t d = audioStart[t] - videoStart;
+            audioStart[t] = d;                               // from here on: relative to the first video frame
             if (d >= 0) g_mp4.tr[t].emptyMs = (uint32_t)(d / 10000);
             else g_mp4.tr[t].skipSamples = (uint32_t)((-d) * Mp4Mux::AUDIO_RATE / 10000000);
         }
@@ -1386,6 +1465,24 @@ static void saveClip() {
         a_clipsFailed++;
         return;
     }
+
+    // "All sound" first, when there is more than one sound track to blend; its bytes go after the recorded data.
+    const uint64_t recordedBytes = end - off;
+    std::vector<std::vector<uint8_t>> allSound;
+    {
+        uint32_t mixDelay = 0;
+        const uint64_t totalFrames = (uint64_t)g_mp4.tr[0].n * Mp4Mux::AUDIO_RATE / (uint64_t)g_cfg.fps;
+        const int64_t mixT0 = qpc();
+        if (buildAllSound(audioPkts + 2, audioStart + 2, Mp4Mux::MAX_TRACKS - 2, totalFrames, allSound, &mixDelay)) {
+            uint64_t rel = recordedBytes;
+            for (const auto& pk : allSound) { g_mp4.add(1, (uint32_t)pk.size(), false, rel); rel += pk.size(); }
+            g_mp4.tr[1].skipSamples = mixDelay;
+            g_mp4.tr[1].playSamples = totalFrames;
+            logf("  [save] All sound track mixed in %.0f ms\n", qpcMs(qpc() - mixT0));
+        } else allSound.clear();
+    }
+    uint64_t mixBytes = 0;
+    for (const auto& pk : allSound) mixBytes += pk.size();
 
     uint32_t moovLen = g_mp4.moovLength(g_ps);
     const uint64_t dataStart = (uint64_t)Mp4Mux::FTYP_LEN + moovLen + Mp4Mux::MDAT_HDR_LEN;
@@ -1409,28 +1506,20 @@ static void saveClip() {
     const DWORD ftypLen = Mp4Mux::writeFtyp(hdr, g_ps.av1);
     ok = ok && WriteFile(f, hdr, ftypLen, &wr, nullptr) && wr == ftypLen;
     ok = ok && WriteFile(f, g_mp4.moov, moovLen, &wr, nullptr) && wr == moovLen;
-    const uint64_t dataBytes = end - off;
+    const uint64_t dataBytes = recordedBytes + mixBytes;
     const DWORD mdatLen = Mp4Mux::writeMdatHeader(hdr, dataBytes);
     ok = ok && WriteFile(f, hdr, mdatLen, &wr, nullptr) && wr == mdatLen;
     bool evicted = false;
     if (g_onDisk && g_disk.damaged(off)) { evicted = true; ok = false; }   // the disk fell behind while this was recorded
     while (ok && off < end) {
         uint32_t chunk = (uint32_t)((end - off < SCRATCH_BYTES) ? end - off : SCRATCH_BYTES);
-        EnterCriticalSection(&g_replayLock);                 // held only for one 1 MB copy, so the encoder never waits long
-        bool got = g_replay.read(off, g_scratch, chunk);      // RAM slab, or the SSD buffer's staging memory
-        LeaveCriticalSection(&g_replayLock);
-        if (!got && g_onDisk) {
-            // Older than the staging memory: read it from the buffer file, outside the lock. The file read itself
-            // checks that nothing newer was written over it meanwhile.
-            const uint64_t fl = g_disk.flushed.load();
-            if (off < fl) {
-                if (fl - off < chunk) chunk = (uint32_t)(fl - off);
-                got = g_disk.readFile(off, g_scratch, chunk);
-            }
-        }
-        if (!got) { evicted = true; ok = false; break; }
+        if (!readReplay(off, g_scratch, chunk, &chunk)) { evicted = true; ok = false; break; }
         ok = WriteFile(f, g_scratch, chunk, &wr, nullptr) && wr == chunk;
         off += chunk;
+    }
+    for (const auto& pk : allSound) {
+        if (!ok) break;
+        ok = WriteFile(f, pk.data(), (DWORD)pk.size(), &wr, nullptr) && wr == pk.size();
     }
     CloseHandle(f);
     if (!ok) {
@@ -1611,7 +1700,7 @@ int wmain(int argc, wchar_t** argv) {
     // the control window and the hidden worker never open one.
     bool wantConsole = false, isChild = false;
     for (int i = 1; i < argc; i++) {
-        if (!wcscmp(argv[i], L"--child") || !wcscmp(argv[i], L"--info") || !wcscmp(argv[i], L"--edit") || !wcscmp(argv[i], L"--peaks")) isChild = true;   // no console for background jobs
+        if (!wcscmp(argv[i], L"--child") || !wcscmp(argv[i], L"--info") || !wcscmp(argv[i], L"--edit") || !wcscmp(argv[i], L"--peaks") || !wcscmp(argv[i], L"--extract-audio")) isChild = true;   // no console for background jobs
         else if (wcscmp(argv[i], L"--tray") && wcscmp(argv[i], L"--open-clips")) wantConsole = true;
     }
     if (wantConsole && !isChild && (AttachConsole(ATTACH_PARENT_PROCESS) || AllocConsole())) {
@@ -1648,6 +1737,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (is(L"--info") && i + 1 < argc) wcsncpy(g_cfg.infoIn, argv[++i], MAX_PATH - 1);
         else if (is(L"--edit") && i + 1 < argc) wcsncpy(g_cfg.editIn, argv[++i], MAX_PATH - 1);
         else if (is(L"--peaks") && i + 1 < argc) wcsncpy(g_cfg.peaksIn, argv[++i], MAX_PATH - 1);
+        else if (is(L"--extract-audio") && i + 1 < argc) wcsncpy(g_cfg.extractIn, argv[++i], MAX_PATH - 1);
         else if (is(L"--mix")) g_cfg.editMix = true;
         else if (is(L"--start") && i + 1 < argc) g_cfg.editStart = _wtoi64(argv[++i]);
         else if (is(L"--end") && i + 1 < argc) g_cfg.editEnd = _wtoi64(argv[++i]);
@@ -1711,7 +1801,7 @@ int wmain(int argc, wchar_t** argv) {
     swprintf(g_settingsIni, MAX_PATH, L"%ls\\settings.ini", dataDir);
 
     // Clip editor jobs for the Studio app: no window, result in the exit code, any error text in last-edit-error.txt.
-    if (g_cfg.infoIn[0] || g_cfg.editIn[0] || g_cfg.peaksIn[0]) {
+    if (g_cfg.infoIn[0] || g_cfg.editIn[0] || g_cfg.peaksIn[0] || g_cfg.extractIn[0]) {
         wchar_t errPath[MAX_PATH];
         swprintf(errPath, MAX_PATH, L"%ls\\last-edit-error.txt", dataDir);
         DeleteFileW(errPath);
@@ -1719,6 +1809,7 @@ int wmain(int argc, wchar_t** argv) {
         bool ok;
         if (g_cfg.infoIn[0]) ok = edit::writeInfo(g_cfg.infoIn, g_cfg.out, err);
         else if (g_cfg.peaksIn[0]) ok = edit::writePeaks(g_cfg.peaksIn, g_cfg.out, 800, aud::decodeTrack, err);
+        else if (g_cfg.extractIn[0]) ok = edit::extractAudio(g_cfg.extractIn, g_outDir, err);
         else {
             aud::g_cfg.qpcFreq = g_qpf;
             int64_t actual = 0;
@@ -1845,6 +1936,7 @@ int wmain(int argc, wchar_t** argv) {
         const uint64_t maxVideo = (uint64_t)(g_cfg.clip + 6) * (uint64_t)g_cfg.fps;
         const uint64_t maxAudio = (uint64_t)(g_cfg.clip + 6) * 50;      // 46.9 AAC frames per second per track
         const uint64_t maxPkts = maxVideo + maxAudio * aud::MAX_TRACKS;
+        static_assert(aud::MAX_TRACKS + 2 <= Mp4Mux::MAX_TRACKS, "video + All sound + every recorded sound track must fit");
         if (!g_replay.init(slab, g_slabBytes, maxPkts, (int64_t)(g_cfg.clip + 2) * g_cfg.fps)) fatal("Could not allocate the replay index");
         if (!g_mp4.init(maxVideo, maxAudio, g_encW, g_encH, (uint32_t)g_cfg.fps)) fatal("Could not allocate the MP4 index tables");
         g_scratch = (uint8_t*)VirtualAlloc(nullptr, SCRATCH_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -1870,13 +1962,15 @@ int wmain(int argc, wchar_t** argv) {
     if (g_cfg.replay && !g_cfg.noAudio) {
         aud::Config ac;
         ac.gamePid = g_cfg.gamePid;
+        if (!g_cfg.window) ac.findGame = currentGamePid;    // whole screen: pick up whatever fullscreen game starts
         ac.mic = g_cfg.mic;
         ac.onPacket = audioPacket;
         ac.log = logf;
         ac.pauseEvent = g_cfg.child ? OpenEventW(SYNCHRONIZE, FALSE, ctl::kPauseEvent) : nullptr;
         ac.qpcFreq = g_qpf;
         const int nAudio = aud::start(ac);
-        for (int i = 0; i < aud::MAX_TRACKS; i++) g_mp4.setName(i + 1, aud::kLabels[i]);
+        g_mp4.setName(1, "All sound");
+        for (int i = 0; i < aud::MAX_TRACKS; i++) g_mp4.setName(i + 2, aud::kLabels[i]);
         if (nAudio > 0) {
             audioDesc[0] = 0;
             for (int i = 0; i < aud::MAX_TRACKS; i++) {
