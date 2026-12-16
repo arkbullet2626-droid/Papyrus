@@ -121,6 +121,7 @@ struct Settings {
     int      monitor     = -1;      // -1 = primary
     int      delay       = 5;
     int      preset      = 0;       // P3 / P4 / P5, 0 = choose automatically
+    int      codec       = 0;       // 0 = HEVC, 1 = AV1 (RTX 40 and newer; falls back to HEVC)
     bool     bitrateSet  = false;   // false = pick from the quality ladder
     bool     secondsSet  = false;
     bool     replay      = false;   // instant-replay mode: keep the last N seconds in RAM, save on hotkey
@@ -569,18 +570,28 @@ static void initEncoder() {
               "or the driver needs updating.", (int)st);
     }
 
-    auto cap = [](NV_ENC_CAPS c) {
+    GUID codec = g_cfg.codec == 1 ? NV_ENC_CODEC_AV1_GUID : NV_ENC_CODEC_HEVC_GUID;
+    auto cap = [&codec](NV_ENC_CAPS c) {
         NV_ENC_CAPS_PARAM p{};
         p.version = NV_ENC_CAPS_PARAM_VER;
         p.capsToQuery = c;
         int v = 0;
-        g_nv.nvEncGetEncodeCaps(g_enc, NV_ENC_CODEC_HEVC_GUID, &p, &v);
+        g_nv.nvEncGetEncodeCaps(g_enc, codec, &p, &v);
         return v;
     };
     int maxW = cap(NV_ENC_CAPS_WIDTH_MAX), maxH = cap(NV_ENC_CAPS_HEIGHT_MAX);
+    if (g_cfg.codec == 1 && (maxW == 0 || (int)g_encW > maxW || (int)g_encH > maxH)) {
+        logf("note: this graphics card cannot encode AV1 at %ux%u - recording HEVC instead\n", g_encW, g_encH);
+        g_cfg.codec = 0;
+        codec = NV_ENC_CODEC_HEVC_GUID;
+        if (!g_cfg.bitrateSet) papyrusTier((uint64_t)g_encW * g_encH, g_cfg.fps, &g_cfg.bitrateMbps, &g_cfg.maxrateMbps);   // undo the AV1 discount
+        maxW = cap(NV_ENC_CAPS_WIDTH_MAX); maxH = cap(NV_ENC_CAPS_HEIGHT_MAX);
+    }
+    const bool av1 = g_cfg.codec == 1;
+    g_ps.av1 = av1;
     if (maxW == 0) fatal("This NVIDIA card does not support HEVC encoding.");
     if ((int)g_encW > maxW || (int)g_encH > maxH)
-        fatal("This card's HEVC encoder is limited to %dx%d, the screen is %ux%u.", maxW, maxH, g_encW, g_encH);
+        fatal("This card's %s encoder is limited to %dx%d, the screen is %ux%u.", av1 ? "AV1" : "HEVC", maxW, maxH, g_encW, g_encH);
     g_async = cap(NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT) != 0;
 
     const GUID preset = g_cfg.preset <= 3 ? NV_ENC_PRESET_P3_GUID : g_cfg.preset == 4 ? NV_ENC_PRESET_P4_GUID : NV_ENC_PRESET_P5_GUID;
@@ -589,11 +600,11 @@ static void initEncoder() {
     memset(&pc, 0, sizeof pc);
     pc.version = NV_ENC_PRESET_CONFIG_VER;
     pc.presetCfg.version = NV_ENC_CONFIG_VER;
-    nvcheck(g_nv.nvEncGetEncodePresetConfigEx(g_enc, NV_ENC_CODEC_HEVC_GUID, preset, NV_ENC_TUNING_INFO_HIGH_QUALITY, &pc),
+    nvcheck(g_nv.nvEncGetEncodePresetConfigEx(g_enc, codec, preset, NV_ENC_TUNING_INFO_HIGH_QUALITY, &pc),
             "GetEncodePresetConfigEx");
     cfg = pc.presetCfg;
     cfg.version = NV_ENC_CONFIG_VER;
-    cfg.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
+    cfg.profileGUID = av1 ? NV_ENC_AV1_PROFILE_MAIN_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID;
     cfg.gopLength = (uint32_t)g_cfg.fps;               // 1-second GOP
     cfg.frameIntervalP = 1;                            // no B-frames in Milestone 1 (benchmarked in Milestone 5)
     cfg.rcParams.rateControlMode = NV_ENC_PARAMS_RC_VBR;
@@ -604,7 +615,23 @@ static void initEncoder() {
     cfg.rcParams.enableLookahead = 0;
     cfg.rcParams.lookaheadDepth = 0;
     cfg.rcParams.multiPass = NV_ENC_MULTI_PASS_DISABLED;
+    if (av1) {
+        NV_ENC_CONFIG_AV1& a = cfg.encodeCodecConfig.av1Config;
+        a.idrPeriod = cfg.gopLength;                   // every second is a keyframe with its sequence header, as with HEVC
+        a.repeatSeqHdr = 1;
+        a.outputAnnexBFormat = 0;                      // low-overhead OBUs, what MP4 stores
+        a.level = NV_ENC_LEVEL_AV1_AUTOSELECT;
+        a.tier = NV_ENC_TIER_AV1_0;
+        a.chromaFormatIDC = 1;
+        a.inputBitDepth = NV_ENC_BIT_DEPTH_8;
+        a.outputBitDepth = NV_ENC_BIT_DEPTH_8;
+        a.colorPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_BT709;
+        a.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
+        a.matrixCoefficients = NV_ENC_VUI_MATRIX_COEFFS_BT709;
+        a.colorRange = 0;
+    }
     NV_ENC_CONFIG_HEVC& h = cfg.encodeCodecConfig.hevcConfig;
+    if (!av1) {
     h.idrPeriod = cfg.gopLength;                       // every GOP starts with an IDR: any second is a valid clip start
     h.repeatSPSPPS = 1;
     h.tier = NV_ENC_TIER_HEVC_HIGH;
@@ -617,10 +644,11 @@ static void initEncoder() {
     h.hevcVUIParameters.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_BT709;
     h.hevcVUIParameters.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
     h.hevcVUIParameters.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS_BT709;
+    }
 
     NV_ENC_INITIALIZE_PARAMS ip{};
     ip.version = NV_ENC_INITIALIZE_PARAMS_VER;
-    ip.encodeGUID = NV_ENC_CODEC_HEVC_GUID;
+    ip.encodeGUID = codec;
     ip.presetGUID = preset;
     ip.tuningInfo = NV_ENC_TUNING_INFO_HIGH_QUALITY;
     ip.encodeWidth = g_encW;   ip.encodeHeight = g_encH;
@@ -633,7 +661,7 @@ static void initEncoder() {
     st = g_nv.nvEncInitializeEncoder(g_enc, &ip);
     if (st != NV_ENC_SUCCESS) {
         const char* detail = g_nv.nvEncGetLastErrorString ? g_nv.nvEncGetLastErrorString(g_enc) : "";
-        fatal("NVENC refused %ux%u at %d fps HEVC (status %d) %s", g_encW, g_encH, g_cfg.fps, (int)st, detail ? detail : "");
+        fatal("NVENC refused %ux%u at %d fps %s (status %d) %s", g_encW, g_encH, g_cfg.fps, av1 ? "AV1" : "HEVC", (int)st, detail ? detail : "");
     }
 
     for (int i = 0; i < POOL; i++) {
@@ -695,22 +723,23 @@ static DWORD WINAPI outputThread(void*) {
         if (dt > a_encTicksMax.load()) a_encTicksMax.store(dt);
         if (dt > a_encTicksMaxAll.load()) a_encTicksMaxAll.store(dt);
         const uint8_t* pkt = (const uint8_t*)lb.bitstreamBufferPtr;
-        const bool isKey = lb.pictureType == NV_ENC_PIC_TYPE_IDR;
+        const bool isKey = lb.pictureType == NV_ENC_PIC_TYPE_IDR ||
+                           (g_ps.av1 && av1::sampleHasSeqHeader(pkt, lb.bitstreamSizeInBytes));   // AV1 keyframes carry the sequence header
         if (g_cfg.replay) {
             EnterCriticalSection(&g_replayLock);
             g_replay.beginPacket();
-            hevcToLengthPrefixed(pkt, lb.bitstreamSizeInBytes, g_ps, [](const uint8_t* d, uint32_t n) { g_replay.write(d, n); });
+            videoToSample(pkt, lb.bitstreamSizeInBytes, g_ps, [](const uint8_t* d, uint32_t n) { g_replay.write(d, n); });
             g_replay.endPacket(isKey, (int64_t)lb.outputTimeStamp, 0, (int64_t)((double)g_submitQpc[idx] * 1e7 / (double)g_qpf));
             LeaveCriticalSection(&g_replayLock);
         } else if (!g_cfg.discard) {
             if (g_cfg.raw) g_ring.push(pkt, lb.bitstreamSizeInBytes);
             else {
-                const uint32_t sz = hevcToLengthPrefixed(pkt, lb.bitstreamSizeInBytes, g_ps, [](const uint8_t* d, uint32_t n) { g_ring.push(d, n); });
+                const uint32_t sz = videoToSample(pkt, lb.bitstreamSizeInBytes, g_ps, [](const uint8_t* d, uint32_t n) { g_ring.push(d, n); });
                 g_mp4.addIndexed(sz, isKey);
             }
         }
         a_bytes.fetch_add(lb.bitstreamSizeInBytes);
-        if (lb.pictureType == NV_ENC_PIC_TYPE_IDR) a_keyframes++;
+        if (isKey) a_keyframes++;
         nvcheck(g_nv.nvEncUnlockBitstream(g_enc, g_bs[idx]), "UnlockBitstream");
         nvcheck(g_nv.nvEncUnmapInputResource(g_enc, g_mapped[idx]), "UnmapInputResource");
         a_completed++;
@@ -1134,7 +1163,13 @@ static void runBench4k() {
 // Quality ladder (docs/SPEC.md section 8) and preset choice, used when the user did not set them by hand.
 static void applyAutoTier() {
     const uint64_t px = (uint64_t)g_encW * g_encH;
-    if (!g_cfg.bitrateSet) papyrusTier(px, g_cfg.fps, &g_cfg.bitrateMbps, &g_cfg.maxrateMbps);
+    if (!g_cfg.bitrateSet) {
+        papyrusTier(px, g_cfg.fps, &g_cfg.bitrateMbps, &g_cfg.maxrateMbps);
+        if (g_cfg.codec == 1) {                          // AV1 looks the same at about 70 % of the HEVC bitrate
+            g_cfg.bitrateMbps = g_cfg.bitrateMbps * 7 / 10 > 1 ? g_cfg.bitrateMbps * 7 / 10 : 1;
+            g_cfg.maxrateMbps = g_cfg.maxrateMbps * 7 / 10 > 1 ? g_cfg.maxrateMbps * 7 / 10 : 1;
+        }
+    }
     // Measured on an RTX 5070: above 1440p120 only P3 leaves the 30 % safety margin (see the 4K benchmark).
     if (g_cfg.preset == 0) g_cfg.preset = (px * (uint64_t)g_cfg.fps > 2560ull * 1440 * 120 * 12 / 10) ? 3 : 4;
 }
@@ -1371,7 +1406,7 @@ static void saveClip() {
     bool ok = true;
     DWORD wr = 0;
     uint8_t hdr[64];
-    const DWORD ftypLen = Mp4Mux::writeFtyp(hdr);
+    const DWORD ftypLen = Mp4Mux::writeFtyp(hdr, g_ps.av1);
     ok = ok && WriteFile(f, hdr, ftypLen, &wr, nullptr) && wr == ftypLen;
     ok = ok && WriteFile(f, g_mp4.moov, moovLen, &wr, nullptr) && wr == moovLen;
     const uint64_t dataBytes = end - off;
@@ -1437,6 +1472,8 @@ static DWORD WINAPI saveThread(void*) {
 // usually share the clip's parameter sets. Output: length-prefixed samples without parameter sets, first one a keyframe.
 static bool makeBlackFrames(uint32_t width, uint32_t height, uint32_t fps, int frames, std::vector<std::vector<uint8_t>>& samples, HevcParamSets& ps) {
     if (frames <= 0) return false;
+    const bool wantAv1 = ps.av1;
+    g_cfg.codec = wantAv1 ? 1 : 0;                       // the clip's own codec
     g_monitor = MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
     g_cfg.fps = (int)fps;
     g_cfg.preset = 0;
@@ -1465,6 +1502,8 @@ static bool makeBlackFrames(uint32_t width, uint32_t height, uint32_t fps, int f
     hrcheck(g_vdev->CreateVideoProcessorInputView(tex, g_vpEnum, &iv, &view), "Create black input view");
 
     initEncoder();
+    if (wantAv1 && g_cfg.codec != 1) return false;      // this card cannot make AV1 frames
+    ps.av1 = wantAv1;
     static NV_ENC_PIC_PARAMS pp;
     uint64_t submitted = 0, completed = 0;
     auto complete = [&]() {
@@ -1475,7 +1514,7 @@ static bool makeBlackFrames(uint32_t width, uint32_t height, uint32_t fps, int f
         lb.outputBitstream = g_bs[idx];
         nvcheck(g_nv.nvEncLockBitstream(g_enc, &lb), "LockBitstream");
         std::vector<uint8_t> sample;
-        hevcToLengthPrefixed((const uint8_t*)lb.bitstreamBufferPtr, lb.bitstreamSizeInBytes, ps,
+        videoToSample((const uint8_t*)lb.bitstreamBufferPtr, lb.bitstreamSizeInBytes, ps,
                              [&](const uint8_t* d, uint32_t n) { sample.insert(sample.end(), d, d + n); });
         samples.push_back(std::move(sample));
         nvcheck(g_nv.nvEncUnlockBitstream(g_enc, g_bs[idx]), "UnlockBitstream");
@@ -1537,6 +1576,7 @@ static void usage() {
            "  --clip N       replay length in seconds: 15, 30, 60, 120 or 300 (default 30)\n"
            "  --hotkey K     save hotkey, e.g. ctrl+shift+f9 (default) or alt+f10\n"
            "  --autosave N   test helper: save one clip automatically after N seconds\n"
+           "  --codec C      hevc (default) or av1 (RTX 40 and newer: smaller files; older cards record HEVC)\n"
            "  --buffer M     replay buffer storage: auto (default; SSD at 4K or for clips over 60 s), ram or disk\n"
            "  --buffer-dir D folder for the SSD buffer file (default %%LOCALAPPDATA%%\\Papyrus\\buffer)\n"
            "  --game-pid N   record this process's sound as the \"Game\" track (Spotify and Discord get their own; nothing else is recorded)\n"
@@ -1599,6 +1639,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (is(L"--tray")) g_cfg.tray = true;
         else if (is(L"--no-hotkey")) g_cfg.noHotkey = true;
         else if (is(L"--game-pid")) g_cfg.gamePid = (DWORD)num(1, 0x7fffffff);
+        else if (is(L"--codec") && i + 1 < argc) { ++i; g_cfg.codec = !_wcsicmp(argv[i], L"av1") ? 1 : 0; }
         else if (is(L"--buffer") && i + 1 < argc) { ++i; g_cfg.bufferMode = !wcscmp(argv[i], L"ram") ? 1 : !wcscmp(argv[i], L"disk") ? 2 : 0; }
         else if (is(L"--buffer-dir") && i + 1 < argc) wcsncpy(g_cfg.bufferDir, argv[++i], MAX_PATH - 1);
         else if (is(L"--window") && i + 1 < argc) g_cfg.window = (HWND)(uintptr_t)wcstoull(argv[++i], nullptr, 10);
@@ -1819,7 +1860,7 @@ int wmain(int argc, wchar_t** argv) {
             if (!g_mp4.init((uint64_t)g_cfg.seconds * (uint64_t)g_cfg.fps, 0, g_encW, g_encH, (uint32_t)g_cfg.fps))
                 fatal("Could not allocate the MP4 index tables");
             uint8_t hdr[64];
-            DWORD hdrLen = Mp4Mux::writeFtyp(hdr), wr = 0;
+            DWORD hdrLen = Mp4Mux::writeFtyp(hdr, g_ps.av1), wr = 0;
             hdrLen += Mp4Mux::writeMdatHeader(hdr + hdrLen, 0);
             if (!WriteFile(g_file, hdr, hdrLen, &wr, nullptr) || wr != hdrLen) fatal("Could not write the MP4 header");
         }
@@ -1857,8 +1898,8 @@ int wmain(int argc, wchar_t** argv) {
     logf("  Capture       : Windows Graphics Capture, monitor %ux%u, border %s, min-interval %s, cursor %s\n",
          g_srcW, g_srcH, g_borderOff ? "off" : "on (not supported here)", g_minIntervalSet ? "set" : "not available",
          g_cfg.cursor ? "on" : "off");
-    logf("  Encode        : HEVC 8-bit %ux%u @ %d fps, preset P%d, VBR %d/%d Mbps, 1 s GOP, no B-frames\n",
-         g_encW, g_encH, g_cfg.fps, g_cfg.preset, g_cfg.bitrateMbps, g_cfg.maxrateMbps);
+    logf("  Encode        : %s 8-bit %ux%u @ %d fps, preset P%d, VBR %d/%d Mbps, 1 s GOP, no B-frames\n",
+         g_cfg.codec == 1 ? "AV1" : "HEVC", g_encW, g_encH, g_cfg.fps, g_cfg.preset, g_cfg.bitrateMbps, g_cfg.maxrateMbps);
     logf("  Timer         : %s\n", hiRes ? "high-resolution" : "1 ms fallback");
     if (g_cfg.replay) logf("  Audio         : %s, AAC 48 kHz stereo 160 kbps per track\n", audioDesc);
     logf("  Startup       : %.0f ms to ready\n", startupMs);

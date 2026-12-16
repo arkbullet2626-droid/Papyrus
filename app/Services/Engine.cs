@@ -17,6 +17,7 @@ public sealed class RecorderSettings
     public int QualityHeight = 2160;
     public int CaptureMode;              // 0 = fullscreen games only (just the game window), 1 = whole screen
     public bool Microphone;
+    public int Codec;                    // video format: 0 HEVC, 1 AV1
     public int BufferMode;               // where the replay buffer lives: 0 automatic, 1 memory, 2 SSD
     public string BufferDir = "";        // SSD buffer folder ("" = %LOCALAPPDATA%\Papyrus\buffer)
 }
@@ -192,6 +193,7 @@ public static class Engine
             QualityHeight = (int)GetPrivateProfileIntW("papyrus", "quality_height", 2160, f),
             CaptureMode = GetPrivateProfileIntW("papyrus", "capture_mode", 0, f) == 1 ? 1 : 0,
             Microphone = GetPrivateProfileIntW("papyrus", "microphone", 0, f) != 0,
+            Codec = GetPrivateProfileIntW("papyrus", "codec", 0, f) == 1 ? 1 : 0,
             BufferMode = Math.Clamp((int)GetPrivateProfileIntW("papyrus", "buffer_mode", 0, f), 0, 2),
             BufferDir = ReadString("buffer_dir", f),
         };
@@ -213,6 +215,7 @@ public static class Engine
         W("quality_height", s.QualityHeight);
         W("capture_mode", s.CaptureMode);
         W("microphone", s.Microphone ? 1 : 0);
+        W("codec", s.Codec);
         W("buffer_mode", s.BufferMode);
         WritePrivateProfileStringW("papyrus", "buffer_dir", s.BufferDir.Replace("\"", ""), f);
         ReloadSettings();
@@ -283,8 +286,9 @@ public static class Engine
         int row = px > 2560L * 1440 * 11 / 10 ? 0 : px > 1920L * 1080 * 11 / 10 ? 1 : px > 1280L * 720 * 11 / 10 ? 2 : px > 854L * 480 * 11 / 10 ? 3 : 4;
         int col = s.Fps > 60 ? 0 : s.Fps > 30 ? 1 : 2;
         int mbps = Ladder[row, col, 0];
+        if (s.Codec == 1) mbps = Math.Max(1, mbps * 7 / 10);        // AV1: same look at about 70 % of the bitrate
         double slabMb = ((double)mbps * 1000000 / 8 + 80000) * (s.ClipSeconds + 2) * 1.15 / 1048576.0;
-        string size = $"Records at {w}x{h}{(s.QualityHeight > sh ? " (your screen's own size)" : "")}, {s.Fps} fps, about {mbps} Mbps. ";
+        string size = $"Records {(s.Codec == 1 ? "AV1" : "HEVC")} at {w}x{h}{(s.QualityHeight > sh ? " (your screen's own size)" : "")}, {s.Fps} fps, about {mbps} Mbps. ";
         if (!BufferOnDisk(s, h)) return size + $"Buffer in memory: about {slabMb + 65:0} MB while clipping.";
         double gbPerHour = mbps * 3600.0 / 8 / 1000;
         return size + $"Buffer on the SSD: about 100 MB of memory, a {slabMb / 1024:0.0} GB file, and about {gbPerHour:0} GB written to the SSD per hour of clipping.";

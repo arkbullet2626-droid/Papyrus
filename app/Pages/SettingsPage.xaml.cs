@@ -39,6 +39,7 @@ public sealed partial class SettingsPage : Page
         AlwaysOnSwitch.IsOn = s.AlwaysOn;
         SelectByTag(NotifyBox, Engine.GetSaveNotify());
         SelectByTag(BufferBox, s.BufferMode);
+        SelectByTag(CodecBox, s.Codec);
         ShowBuffer(s);
         ClipsLocationText.Text = Engine.ClipsDir;
         var v = Assembly.GetExecutingAssembly().GetName().Version;
@@ -61,6 +62,15 @@ public sealed partial class SettingsPage : Page
         BufferEstimate.Text = Engine.Estimate(s);
         BufferDirText.Text = Engine.BufferFolder(s) + (string.IsNullOrWhiteSpace(s.BufferDir) ? "  (default)" : "");
         DefaultDirButton.IsEnabled = !string.IsNullOrWhiteSpace(s.BufferDir);
+    }
+
+    private void CodecBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        var s = Engine.LoadSettings();
+        s.Codec = TagOf(CodecBox, 0);
+        Engine.SaveSettings(s);
+        ShowBuffer(s);
     }
 
     private void BufferBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

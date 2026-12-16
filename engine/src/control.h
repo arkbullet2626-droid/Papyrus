@@ -38,6 +38,7 @@ static UINT s_vk = VK_F9, s_mods = MOD_CONTROL | MOD_SHIFT;
 static int  s_clip = 30, s_fps = 120, s_height = 2160;
 static bool s_mic = false;              // record the microphone as its own track
 static int  s_buffer = 0;               // replay buffer storage: 0 automatic, 1 memory, 2 SSD
+static int  s_codec = 0;                // video format: 0 HEVC, 1 AV1
 static wchar_t s_bufferDir[MAX_PATH];   // SSD buffer folder ("" = default)
 static DWORD g_workerPid;               // the game process the running recorder is following (0 = none)
 static HWND  g_workerWnd;               // the game window it records (fullscreen-games mode)
@@ -126,6 +127,7 @@ static void loadSettings() {
     s_height = (int)GetPrivateProfileIntW(L"papyrus", L"quality_height", 2160, g_ini);
     s_mode = GetPrivateProfileIntW(L"papyrus", L"capture_mode", 0, g_ini) == 1 ? 1 : 0;
     s_mic = GetPrivateProfileIntW(L"papyrus", L"microphone", 0, g_ini) != 0;
+    s_codec = GetPrivateProfileIntW(L"papyrus", L"codec", 0, g_ini) == 1 ? 1 : 0;
     s_buffer = (int)GetPrivateProfileIntW(L"papyrus", L"buffer_mode", 0, g_ini);
     if (s_buffer < 0 || s_buffer > 2) s_buffer = 0;
     GetPrivateProfileStringW(L"papyrus", L"buffer_dir", L"", s_bufferDir, MAX_PATH, g_ini);
@@ -336,6 +338,7 @@ static bool startWorker() {
     wchar_t cmd[2 * MAX_PATH + 300], extra[MAX_PATH + 200] = L"";
     if (g_workerPid) swprintf(extra, 120, L" --game-pid %lu --window %llu", g_workerPid, (unsigned long long)(uintptr_t)g_workerWnd);
     if (s_mic) wcscat(extra, L" --mic");
+    if (s_codec == 1) wcscat(extra, L" --codec av1");
     wcscat(extra, s_buffer == 1 ? L" --buffer ram" : s_buffer == 2 ? L" --buffer disk" : L" --buffer auto");
     if (s_bufferDir[0] && !wcschr(s_bufferDir, L'"')) {
         size_t n = wcslen(extra);
@@ -486,7 +489,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTL_RELOAD: {                                   // the Papyrus app changed settings.ini
         const int oldClip = s_clip, oldFps = s_fps, oldHeight = s_height;
         const bool oldMic = s_mic;
-        const int oldBuffer = s_buffer;
+        const int oldBuffer = s_buffer, oldCodec = s_codec;
         wchar_t oldDir[MAX_PATH];
         wcscpy(oldDir, s_bufferDir);
         const UINT oldVk = s_vk, oldMods = s_mods;
@@ -494,7 +497,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         const bool always = GetPrivateProfileIntW(L"papyrus", L"always_on", 0, g_ini) != 0;
         if (always != g_alwaysOn) setAlwaysOn(always);
         if ((oldVk != s_vk || oldMods != s_mods) && g_armed) registerHotkey(true);
-        if (oldClip != s_clip || oldFps != s_fps || oldHeight != s_height || oldMic != s_mic || oldBuffer != s_buffer ||
+        if (oldClip != s_clip || oldFps != s_fps || oldHeight != s_height || oldMic != s_mic || oldBuffer != s_buffer || oldCodec != s_codec ||
             _wcsicmp(oldDir, s_bufferDir) != 0) { updateEstimate(); stopWorker(); }
         evaluate();
         return 0;

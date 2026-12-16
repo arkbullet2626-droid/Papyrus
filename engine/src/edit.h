@@ -110,11 +110,28 @@ static inline bool parseTrack(const uint8_t* trak, size_t n, InTrack& t) {
         const uint8_t* stsd = findBox(stbl, sl, "stsd", &len);
         if (!stsd) return false;
         for (size_t i = 0; i + 4 <= len; i++) if (!memcmp(stsd + i, "hev1", 4)) { t.inband = true; break; }
+        // AV1: the av1C box is 4 fixed bytes, then the sequence header OBU
+        for (size_t i = 4; i + 8 <= len; i++) {
+            if (memcmp(stsd + i, "av1C", 4)) continue;
+            const uint32_t boxLen = be32(stsd + i - 4);
+            if (boxLen < 12 || i - 4 + boxLen > len) return false;
+            const uint8_t* obus = stsd + i + 8;
+            const uint32_t obuLen = boxLen - 12;
+            for (uint32_t at = 0; at < obuLen;) {
+                uint32_t total = 0, type = 0, plen = 0; const uint8_t* pl = nullptr;
+                if (!av1::readObu(obus + at, obuLen - at, &total, &type, &pl, &plen)) break;
+                if (type == av1::OBU_SEQUENCE_HEADER && total <= av1::SeqHeader::MAX) { memcpy(t.ps.seq.obu, obus + at, total); t.ps.seq.len = total; break; }
+                at += total;
+            }
+            t.ps.av1 = true;
+            t.inband = true;                                  // AV1 keyframes always carry their sequence header
+            break;
+        }
         const uint8_t* h = nullptr;
-        for (size_t i = 0; i + 4 <= len; i++) if (!memcmp(stsd + i, "hvcC", 4)) { h = stsd + i + 4; len -= i + 4; break; }
-        if (!h || len < 23) return false;
+        if (!t.ps.av1) for (size_t i = 0; i + 4 <= len; i++) if (!memcmp(stsd + i, "hvcC", 4)) { h = stsd + i + 4; len -= i + 4; break; }
+        if (!t.ps.av1 && (!h || len < 23)) return false;
         size_t o = 23;
-        for (int a = 0; a < h[22] && o + 3 <= len; a++) {
+        for (int a = 0; h && a < h[22] && o + 3 <= len; a++) {
             const int type = h[o] & 0x3F;
             const int count = (h[o + 1] << 8) | h[o + 2];
             o += 3;
@@ -205,7 +222,7 @@ static inline bool load(const PathChar* path, Clip& c, std::string& err) {
         }
         from = next;
     }
-    if (!haveVideo || !video.timescale) { err = "no HEVC video track found (only clips made by Papyrus can be edited)"; return false; }
+    if (!haveVideo || !video.timescale) { err = "no HEVC or AV1 video track found (only clips made by Papyrus can be edited)"; return false; }
     c.tracks.push_back(video);
     for (auto& a : audio) c.tracks.push_back(a);
     return true;
@@ -248,6 +265,7 @@ static inline bool writeInfo(const PathChar* in, const PathChar* out, std::strin
     const InTrack& v = c.tracks[0];
     std::vector<double> times;
     const double seconds = videoTimes(v, times);
+    fprintf(o, "codec=%s\n", v.ps.av1 ? "av1" : "hevc");
     fprintf(o, "width=%u\nheight=%u\nfps=%u\nframes=%u\ndurationMs=%.0f\nkeyframes=%u\n", v.width, v.height, nominalFps(v),
             (unsigned)v.sizes.size(), seconds * 1000.0, (unsigned)v.sync.size());
     for (size_t i = 1; i < c.tracks.size(); i++)
@@ -313,7 +331,7 @@ struct Tools {
     bool (*black)(uint32_t, uint32_t, uint32_t, int, std::vector<std::vector<uint8_t>>&, HevcParamSets&) = nullptr;   // black frames (see BlackFn)
 };
 
-// Makes `frames` black video frames of the given size (first one a keyframe) as length-prefixed HEVC samples
+// Makes `frames` black video frames of the given size (first one a keyframe) as MP4 samples in the codec ps.av1 asks for
 // without parameter sets, and reports the parameter sets they need. Windows only (uses the graphics card's encoder).
 typedef bool (*BlackFn)(uint32_t width, uint32_t height, uint32_t fps, int frames, std::vector<std::vector<uint8_t>>& samples, HevcParamSets& ps);
 
@@ -324,10 +342,12 @@ static inline void appendNal(std::vector<uint8_t>& out, const uint8_t* nal, uint
 }
 static inline std::vector<uint8_t> paramSetPrefix(const HevcParamSets& ps) {
     std::vector<uint8_t> out;
+    if (ps.av1) return out;                                  // AV1 keyframes already carry their sequence header
     appendNal(out, ps.vps, ps.vpsLen); appendNal(out, ps.sps, ps.spsLen); appendNal(out, ps.pps, ps.ppsLen);
     return out;
 }
 static inline bool sameParamSets(const HevcParamSets& a, const HevcParamSets& b) {
+    if (a.av1 || b.av1) return a.av1 == b.av1 && a.seq.len == b.seq.len && !memcmp(a.seq.obu, b.seq.obu, a.seq.len);
     return a.vpsLen == b.vpsLen && a.spsLen == b.spsLen && a.ppsLen == b.ppsLen &&
            !memcmp(a.vps, b.vps, a.vpsLen) && !memcmp(a.sps, b.sps, a.spsLen) && !memcmp(a.pps, b.pps, a.ppsLen);
 }
@@ -384,6 +404,7 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
     int64_t nLead = (int64_t)((vStart - movieStart) * fps + 0.5), nTail = (int64_t)((movieEnd - vEnd) * fps + 0.5);
     std::vector<std::vector<uint8_t>> blackSamples;
     HevcParamSets blackPs;
+    blackPs.av1 = v.ps.av1;                                  // black frames in the clip's own codec
     if (nLead > 0 || nTail > 0) {
         if (!black) { err = "black frames for sound-only parts are not available here"; return false; }
         if (!black(v.width, v.height, fps, (int)(nLead > nTail ? nLead : nTail), blackSamples, blackPs) || blackSamples.empty() || !blackPs.complete()) {
@@ -486,6 +507,7 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
     std::vector<VItem> video;
     auto blackKey = [&](int64_t i) {                         // does this sample hold a keyframe slice?
         const auto& b = blackSamples[(size_t)i];
+        if (v.ps.av1) return av1::sampleHasSeqHeader(b.data(), (uint32_t)b.size());
         for (size_t o = 0; o + 5 <= b.size();) {
             const uint32_t len = be32(b.data() + o);
             const int t = (b[o + 4] >> 1) & 0x3F;
@@ -563,7 +585,7 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
     FILE* o = openFile(out, L"wb");
     if (!o) { err = "could not create the new clip"; return false; }
     uint8_t hdr[64];
-    bool ok = fwrite(hdr, 1, Mp4Mux::writeFtyp(hdr), o) == Mp4Mux::FTYP_LEN;
+    bool ok = fwrite(hdr, 1, Mp4Mux::writeFtyp(hdr, v.ps.av1), o) == Mp4Mux::FTYP_LEN;
     ok = ok && fwrite(m.moov, 1, moovLen, o) == moovLen;
     ok = ok && fwrite(hdr, 1, Mp4Mux::writeMdatHeader(hdr, rel), o) == Mp4Mux::MDAT_HDR_LEN;
     std::vector<uint8_t> buf(1 << 20);

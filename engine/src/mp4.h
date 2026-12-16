@@ -1,4 +1,4 @@
-// Papyrus - small self-contained MP4 writer: one HEVC video track plus up to 4 AAC audio tracks (no third-party code).
+// Papyrus - small self-contained MP4 writer: one HEVC or AV1 video track plus up to 4 AAC audio tracks (no third-party code).
 //
 // Two ways to use it, both without any allocation after init():
 //   streaming (manual recording):  ftyp | mdat (frames as they arrive) | moov (index, written at the end)
@@ -11,12 +11,16 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "av1.h"
 
+// The video track's codec set-up: HEVC parameter sets, or (av1 = true) the AV1 sequence header.
 struct HevcParamSets {
     enum { PS_MAX = 1024 };
     uint8_t  vps[PS_MAX], sps[PS_MAX], pps[PS_MAX];
     uint32_t vpsLen = 0, spsLen = 0, ppsLen = 0;
-    bool complete() const { return vpsLen && spsLen && ppsLen; }
+    bool     av1 = false;
+    av1::SeqHeader seq;
+    bool complete() const { return av1 ? seq.len != 0 : (vpsLen && spsLen && ppsLen); }
 };
 
 // Finds "00 00 01" at or after `from`. *after = index just past it, *at = index of its first zero.
@@ -59,6 +63,13 @@ static inline uint32_t hevcToLengthPrefixed(const uint8_t* p, uint32_t n, HevcPa
         nalStart = nextStart;
     }
     return total;
+}
+
+// One encoded frame (Annex-B HEVC or AV1 temporal unit) as an MP4 sample, whichever the track is.
+template <class Sink>
+static inline uint32_t videoToSample(const uint8_t* p, uint32_t n, HevcParamSets& ps, Sink&& sink) {
+    if (ps.av1) return av1::toSample(p, n, ps.seq, sink);
+    return hevcToLengthPrefixed(p, n, ps, sink);
 }
 
 struct Mp4Mux {
@@ -128,11 +139,12 @@ struct Mp4Mux {
     // Same, for samples written one after another (streaming mode).
     void addIndexed(uint32_t size, bool keyframe) { add(0, size, keyframe, dataBytes); dataBytes += size; }
 
-    static uint32_t writeFtyp(uint8_t* out) {
+    static uint32_t writeFtyp(uint8_t* out, bool av1 = false) {
         static const uint8_t ftyp[FTYP_LEN] = {
             0, 0, 0, 28, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0,
             'm', 'p', '4', '2', 'i', 's', 'o', 'm', 'h', 'v', 'c', '1' };
         memcpy(out, ftyp, FTYP_LEN);
+        if (av1) memcpy(out + 24, "av01", 4);
         return FTYP_LEN;
     }
     // mdat box header with a 64-bit size. payloadBytes may be 0 and patched later (size field is at +8).
@@ -242,7 +254,7 @@ struct Mp4Mux {
                     w.end(esds);
                     w.end(mp4a);
                 } else {
-                    size_t hvc1 = w.begin(inbandParamSets ? "hev1" : "hvc1");
+                    size_t hvc1 = w.begin(ps.av1 ? "av01" : inbandParamSets ? "hev1" : "hvc1");
                     w.zero(6); w.u16(1);
                     w.zero(16);
                     w.u16((uint16_t)width); w.u16((uint16_t)height);
@@ -250,7 +262,8 @@ struct Mp4Mux {
                     w.u16(1);
                     w.zero(32);
                     w.u16(0x0018); w.u16(0xFFFF);
-                    writeHvcC(w, ps, !inbandParamSets);
+                    if (ps.av1) writeAv1C(w, ps);
+                    else writeHvcC(w, ps, !inbandParamSets);
                     size_t colr = w.begin("colr");           // BT.709, limited range - matches what the engine encodes
                     w.bytes("nclx", 4); w.u16(1); w.u16(1); w.u16(1); w.u8(0);
                     w.end(colr);
@@ -322,6 +335,16 @@ private:
         w.u32(0x00010000); w.u32(0); w.u32(0);
         w.u32(0); w.u32(0x00010000); w.u32(0);
         w.u32(0); w.u32(0); w.u32(0x40000000);
+    }
+    static void writeAv1C(W& w, const HevcParamSets& ps) {
+        av1::SeqInfo si;
+        av1::parseSeqHeader(ps.seq, si);                     // if it cannot be read, the defaults (8-bit 4:2:0, level 31) stand
+        uint8_t h[4];
+        av1::av1cHeader(si, h);
+        size_t b = w.begin("av1C");
+        w.bytes(h, 4);
+        w.bytes(ps.seq.obu, ps.seq.len);
+        w.end(b);
     }
     static void writeHvcC(W& w, const HevcParamSets& ps, bool complete) {
         const uint8_t flag = complete ? 0x80 : 0x00;        // 0 = more parameter sets may follow inside the samples

@@ -16,6 +16,13 @@
                                Text="Start and stop clipping, the save hotkey, clip length, quality and frame rate are on the Clips page." />
                     <ToggleSwitch x:Name="AlwaysOnSwitch" Header="Always on: start Papyrus when Windows starts and start clipping"
                                   Toggled="Setting_Toggled" />
+                    <ComboBox x:Name="CodecBox" Header="Video format" Width="340" SelectionChanged="CodecBox_SelectionChanged">
+                        <ComboBoxItem Content="HEVC (H.265): plays almost everywhere" Tag="0" />
+                        <ComboBoxItem Content="AV1: about 30 % smaller clips" Tag="1" />
+                    </ComboBox>
+                    <TextBlock Style="{StaticResource CaptionStyle}"
+                               Text="AV1 needs an NVIDIA RTX 40-series card or newer; older cards record HEVC instead. To preview AV1 clips here and in Windows' Photos and Media Player, Windows needs Microsoft's free AV1 Video Extension (most PCs already have it). Discord, Chrome, Edge, YouTube and VLC all play AV1." />
+                    <HyperlinkButton Content="Get the AV1 Video Extension (Microsoft Store)" NavigateUri="ms-windows-store://pdp/?ProductId=9MVZQVXJBQ9V" Padding="0" />
                     <ComboBox x:Name="NotifyBox" Header="When a clip is saved" Width="340" SelectionChanged="NotifyBox_SelectionChanged">
                         <ComboBoxItem Content="Show a pop-up and play a sound" Tag="3" />
                         <ComboBoxItem Content="Show a pop-up only" Tag="2" />
