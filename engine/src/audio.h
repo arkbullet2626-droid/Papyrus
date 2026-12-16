@@ -81,6 +81,7 @@ struct ActivateHandler : IActivateAudioInterfaceCompletionHandler, IAgileObject 
 };
 
 struct Track {
+    std::vector<std::vector<uint8_t>>* collect = nullptr;   // set: packets go here instead of to onPacket (mixing)
     bool                 active = false;
     bool                 failed = false;     // the source went away: close it at the next check
     HANDLE               proc = nullptr;     // the app this track follows (null for the microphone)
@@ -174,7 +175,8 @@ static void drainEncoder(Track& t, int id) {
                 const int64_t when = t.times[t.tTail % 16];
                 t.tTail++;
                 t.packets++;
-                g_cfg.onPacket(id, p, len, when);
+                if (t.collect) t.collect->emplace_back(p, p + len);   // encoding for a mix: keep it here
+                else g_cfg.onPacket(id, p, len, when);
             }
             t.outBuf->Unlock();
         }
@@ -538,17 +540,13 @@ static bool decodeTrack(const std::vector<std::vector<uint8_t>>& in, std::vector
     return ok;
 }
 
-static std::vector<std::vector<uint8_t>>* g_collectOut = nullptr;
-static void collectPacket(int, const uint8_t* data, uint32_t size, int64_t) { g_collectOut->emplace_back(data, data + size); }
 
 // Encodes 16-bit stereo PCM to raw AAC frames. Media Foundation must already be started.
 // *delay = samples the encoder adds in front (none with this encoder).
 static bool encodeAac(const std::vector<int16_t>& pcm, std::vector<std::vector<uint8_t>>& out, uint32_t* delay) {
     bool ok = false;
     Track enc;
-    const PacketFn savedFn = g_cfg.onPacket;
-    g_cfg.onPacket = collectPacket;
-    g_collectOut = &out;
+    enc.collect = &out;                    // never through g_cfg.onPacket: in the recorder that carries the live sound
     if (createEncoder(enc)) {
         const uint32_t frames = (uint32_t)(pcm.size() / CH);
         feed(enc, 0, pcm.data(), frames, 0);
@@ -560,8 +558,6 @@ static bool encodeAac(const std::vector<int16_t>& pcm, std::vector<std::vector<u
         *delay = 0;                                                               // see drainEncoder: no delay to skip
     }
     closeTrack(enc);
-    g_cfg.onPacket = savedFn;
-    g_collectOut = nullptr;
     return ok;
 }
 
