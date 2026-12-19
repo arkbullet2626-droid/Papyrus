@@ -76,6 +76,7 @@ public sealed partial class ClipsPage : Page
         LocationText.Text = "Clips are saved in " + Engine.ClipsDir + ".  Right-click a clip to select it.";
         Unloaded += (_, _) => Shutdown();
 
+        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;   // no "Ctrl+A" tip under the pointer
         AddShortcut(VirtualKey.A, VirtualKeyModifiers.Control, () => { SelectAll(); return true; });
         AddShortcut(VirtualKey.Escape, VirtualKeyModifiers.None, () => { if (!Selecting) return false; ClearSelection(); return true; });
         AddShortcut(VirtualKey.Delete, VirtualKeyModifiers.None, () => { if (!Selecting) return false; _ = DeleteSelectedAsync(); return true; });
@@ -302,7 +303,8 @@ public sealed partial class ClipsPage : Page
             try
             {
                 StorageFile file = await StorageFile.GetFileFromPathAsync(card.Path);
-                using (StorageItemThumbnail thumb = await file.GetThumbnailAsync(ThumbnailMode.VideosView, 640))
+                // SingleItem keeps the video's own shape; VideosView pads it with black bars
+                using (StorageItemThumbnail thumb = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, 640, ThumbnailOptions.ResizeThumbnail))
                 {
                     if (thumb != null && generation == _generation)
                     {

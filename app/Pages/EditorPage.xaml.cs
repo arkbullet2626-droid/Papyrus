@@ -24,6 +24,7 @@ public sealed partial class EditorPage : Page
         _videoBar.RangeChanged += ClipRangeChanged;
         _videoBar.SeekRequested += Seek;
         VideoBarHost.Children.Add(_videoBar);
+        MasterVolume.Value = s_master;
         _mixReady = false;
         MixBox.IsChecked = Engine.GetFlag("mix_on_save", false);
         _mixReady = true;
@@ -44,10 +45,9 @@ public sealed partial class EditorPage : Page
     {
         public int Number;                 // 1-based sound track number in the clip
         public string Name = "";
-        public CheckBox Listen = null!;     // hear this track in the preview (all on to start with)
+        public ToggleSwitch On = null!;     // the track is in: heard in the preview, kept when saving or exporting
         public MediaPlayer? Audio;          // this track on its own, kept in step with the picture
         public double Offset;              // where the track starts relative to the picture, in seconds
-        public CheckBox Keep = null!;
         public RangeBar Bar = null!;
         public TextBlock Mode = null!;
         public bool Custom;                // the user moved this track's bars: it no longer follows the clip
@@ -92,6 +92,7 @@ public sealed partial class EditorPage : Page
     {
         _videoBar.IsHitTestVisible = on;
         PlaySelectionButton.IsEnabled = on; ResetButton.IsEnabled = on; SaveButton.IsEnabled = on; DeleteButton.IsEnabled = on;
+        ExportButton.IsEnabled = on && !_exporting;
     }
 
     private void Seek(double seconds)
@@ -147,6 +148,8 @@ public sealed partial class EditorPage : Page
         }
         NoTracksLabel.Visibility = _tracks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClipTitle.Text = string.Format(CultureInfo.InvariantCulture, "{0}   ·   {1}x{2}, {3} fps, {4}", Path.GetFileName(path), width, height, fps, Clock(_duration));
+        _width = width; _height = height; _fps = fps;
+        SizePlayer();
 
         _videoBar.StartStep = fps > 0 ? 1.0 / fps : 0;      // the bars move one frame at a time
         _videoBar.Reset(_duration);
@@ -177,28 +180,30 @@ public sealed partial class EditorPage : Page
         var color = TrackColors[_tracks.Count % TrackColors.Length];
 
         var header = new Grid { ColumnSpacing = 16 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var title = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-        row.Listen = new CheckBox { Content = "Listen", IsChecked = true, MinWidth = 0 };
-        row.Listen.Checked += (_, _) => { if (row.Audio != null) row.Audio.IsMuted = false; };
-        row.Listen.Unchecked += (_, _) => { if (row.Audio != null) row.Audio.IsMuted = true; };
-        row.Keep = new CheckBox { Content = "Keep", IsChecked = true, MinWidth = 0 };
+        // One switch per track: on = you hear it and it is kept; off = silent and left out of the saved or exported clip
+        row.On = new ToggleSwitch { IsOn = true, OnContent = "Track on", OffContent = "Track off", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        row.On.Toggled += (_, _) =>
+        {
+            if (row.Audio != null) row.Audio.IsMuted = !row.On.IsOn;
+            row.Bar.Opacity = row.On.IsOn ? 1 : 0.35;                   // a track that is left out is shown faded
+        };
         var volumeLabel = new TextBlock { Text = "Volume 100%", VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
         row.Volume = new Slider { Minimum = 0, Maximum = 200, Value = 100, StepFrequency = 5, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 320, HorizontalAlignment = HorizontalAlignment.Stretch };
         row.Volume.ValueChanged += (s, _) =>
         {
             if (s is not Slider sl) return;
             volumeLabel.Text = string.Format(CultureInfo.InvariantCulture, "Volume {0:0}%", sl.Value);
-            if (row.Audio != null) row.Audio.Volume = Math.Min(1.0, sl.Value / 100.0);   // the preview can't go above 100 %; the saved clip can
+            if (row.Audio != null) row.Audio.Volume = PreviewVolume(row);
         };
 
-        Grid.SetColumn(title, 0); Grid.SetColumn(row.Listen, 1); Grid.SetColumn(row.Keep, 2); Grid.SetColumn(volumeLabel, 3); Grid.SetColumn(row.Volume, 4);
-        header.Children.Add(title); header.Children.Add(row.Listen); header.Children.Add(row.Keep); header.Children.Add(volumeLabel); header.Children.Add(row.Volume);
+        Grid.SetColumn(title, 0); Grid.SetColumn(row.On, 1); Grid.SetColumn(volumeLabel, 2); Grid.SetColumn(row.Volume, 3);
+        header.Children.Add(title); header.Children.Add(row.On); header.Children.Add(volumeLabel); header.Children.Add(row.Volume);
 
         row.Bar = new RangeBar(color, false) { MinLength = 0.2 };
         row.Bar.Reset(_duration > 0 ? _duration : 1);
@@ -207,8 +212,6 @@ public sealed partial class EditorPage : Page
         row.Mode = new TextBlock { FontSize = 12, Opacity = 0.65 };
         ShowMode(row);
         // A track that is left out is shown faded.
-        row.Keep.Checked += (_, _) => row.Bar.Opacity = 1;
-        row.Keep.Unchecked += (_, _) => row.Bar.Opacity = 0.35;
 
         var block = new StackPanel { Spacing = 6 };
         block.Children.Add(header);
@@ -240,7 +243,7 @@ public sealed partial class EditorPage : Page
         {
             string file = Path.Combine(dir, $"track-{t.Number}.m4a");
             if (!File.Exists(file)) continue;
-            var mp = new MediaPlayer { AutoPlay = false, IsMuted = t.Listen.IsChecked != true, Volume = Math.Min(1.0, t.Volume.Value / 100.0) };
+            var mp = new MediaPlayer { AutoPlay = false, IsMuted = !t.On.IsOn, Volume = PreviewVolume(t) };
             mp.Source = MediaSource.CreateFromUri(new Uri(file));
             t.Audio = mp;
         }
@@ -370,6 +373,136 @@ public sealed partial class EditorPage : Page
     }
 
     // ---------------------------------------------------------------------------------------------------------
+    // Player size and preview volume
+    // ---------------------------------------------------------------------------------------------------------
+    private int _width, _height, _fps;
+    private static double s_master = 100;                  // preview volume, kept while Papyrus is open
+
+    private void Scroller_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        RootPanel.Width = Math.Min(1100, e.NewSize.Width);
+        SizePlayer();
+    }
+
+    /// <summary>The player takes the clip's own shape (16:9 for most), as wide as the page allows, so the picture fills it.</summary>
+    private void SizePlayer()
+    {
+        double avail = (double.IsNaN(RootPanel.Width) ? RootPanel.ActualWidth : RootPanel.Width) - RootPanel.Padding.Left - RootPanel.Padding.Right;
+        if (avail <= 0) return;
+        double ratio = _width > 0 && _height > 0 ? (double)_width / _height : 16.0 / 9.0;
+        double maxH = Math.Max(240, (XamlRoot?.Size.Height ?? 900) * 0.55);
+        double h = Math.Min(avail / ratio, maxH);
+        Player.Width = Math.Floor(h * ratio);
+        Player.Height = Math.Floor(h);
+    }
+
+    private double PreviewVolume(TrackRow t) => Math.Min(1.0, t.Volume.Value / 100.0) * s_master / 100.0;
+
+    private void MasterVolume_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (MasterLabel == null) return;                   // still being built
+        s_master = e.NewValue;
+        MasterLabel.Text = string.Format(CultureInfo.InvariantCulture, "{0:0}%", s_master);
+        MasterIcon.Glyph = s_master <= 0 ? "\uE74F" : s_master < 34 ? "\uE993" : s_master < 67 ? "\uE994" : "\uE767";
+        foreach (var t in _tracks) if (t.Audio != null) t.Audio.Volume = PreviewVolume(t);
+        if (!_trackPlayersOn && Player.MediaPlayer != null) Player.MediaPlayer.Volume = s_master / 100.0;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Export
+    // ---------------------------------------------------------------------------------------------------------
+    private bool _exporting;
+
+    private async void Export_Click(object sender, RoutedEventArgs e)
+    {
+        if (_clipPath == null || _exporting) return;
+        string source = _clipPath;
+        double seconds = Math.Max(0.1, _videoBar.End - _videoBar.Start);
+        double estimateMb = new FileInfo(source).Length / 1048576.0 * seconds / Math.Max(0.1, _duration);
+
+        // The choices: the original, and the size limits it is actually bigger than
+        var options = new RadioButtons { Header = $"This clip as it is set up now: about {estimateMb:0} MB, {Clock(seconds)}" };
+        foreach (var c in Exporter.Choices)
+        {
+            if (c.LimitMb > 0 && c.LimitMb >= estimateMb) continue;
+            var label = new StackPanel { Spacing = 2 };
+            label.Children.Add(new TextBlock { Text = c.Label });
+            label.Children.Add(new TextBlock { Text = c.Detail, Style = (Style)Application.Current.Resources["CaptionStyle"] });
+            options.Items.Add(new RadioButton { Content = label, Tag = c });
+        }
+        options.SelectedIndex = 0;
+        var clip = new CheckBox { Content = "Copy it to the clipboard when done, to paste into Discord with Ctrl+V", IsChecked = Engine.GetFlag("export_clipboard", true) };
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(options);
+        panel.Children.Add(clip);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Exports go to " + Exporter.ExportsDir + ". The cut and the tracks that are on are used; your clip itself is not changed.",
+            Style = (Style)Application.Current.Resources["CaptionStyle"], TextWrapping = TextWrapping.Wrap,
+        });
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Title = "Export", Content = panel,
+            PrimaryButtonText = "Export", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if ((options.SelectedItem as RadioButton)?.Tag is not Exporter.Choice choice) return;
+        Engine.SetFlag("export_clipboard", clip.IsChecked == true);
+
+        _exporting = true;
+        ExportButton.IsEnabled = false;
+        ExportProgressPanel.Visibility = Visibility.Visible;
+        ExportProgress.IsIndeterminate = true;
+        ExportProgressText.Text = "Preparing...";
+        string temp = Path.Combine(Engine.DataDir, "export-temp", "clip.mp4");
+        try
+        {
+            // 1. The clip as it is set up on screen (lossless, like Save)
+            Directory.CreateDirectory(Path.GetDirectoryName(temp)!);
+            try { File.Delete(temp); } catch { }
+            int code = await Engine.RunAsync(EditArgs(source, temp));
+            if (code != 0 || !File.Exists(temp)) throw new InvalidOperationException(Engine.LastError());
+
+            // 2. As it is, or smaller
+            string name = Path.GetFileNameWithoutExtension(source);
+            string dest;
+            if (choice.LimitMb == 0)
+            {
+                dest = Exporter.FreeName(name);
+                File.Move(temp, dest);
+            }
+            else
+            {
+                dest = Exporter.FreeName($"{name} (under {choice.LimitMb} MB)");
+                var profile = Exporter.ProfileFor(choice.LimitMb, seconds, _width, _height, _fps);
+                ExportProgress.IsIndeterminate = false;
+                ExportProgress.Value = 0;
+                ExportProgressText.Text = "Making it smaller: 0%";
+                var progress = new Progress<double>(p => { ExportProgress.Value = p; ExportProgressText.Text = $"Making it smaller: {p:0}%"; });
+                await Exporter.TranscodeAsync(temp, dest, profile, progress);
+            }
+
+            double mb = new FileInfo(dest).Length / 1048576.0;
+            bool onClipboard = clip.IsChecked == true && await Exporter.CopyToClipboardAsync(dest);
+            string msg = $"Exported {Path.GetFileName(dest)} ({mb:0.0} MB).";
+            if (choice.LimitMb > 0 && mb > choice.LimitMb) msg += $" It came out a little over {choice.LimitMb} MB; try the next smaller size.";
+            if (onClipboard) msg += " It is on the clipboard: paste it into Discord with Ctrl+V.";
+            App.Window?.ShowStatus(msg, false);
+        }
+        catch (Exception ex)
+        {
+            App.Window?.ShowStatus("The clip could not be exported: " + ex.Message, true);
+        }
+        finally
+        {
+            try { File.Delete(temp); } catch { }
+            _exporting = false;
+            ExportProgressPanel.Visibility = Visibility.Collapsed;
+            ExportButton.IsEnabled = _clipPath != null;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
     // Saving and deleting
     // ---------------------------------------------------------------------------------------------------------
     private async void Save_Click(object sender, RoutedEventArgs e)
@@ -380,23 +513,7 @@ public sealed partial class EditorPage : Page
         string output = Path.Combine(Engine.ClipsDir, string.Format(CultureInfo.InvariantCulture, "{0}-edit-{1:HHmmss}.mp4", name, DateTime.Now));
         ClipGames.Carry(source, output);                    // a renamed clip's edits stay under its game
 
-        var args = new List<string>
-        {
-            "--edit", source, "--out", output,
-            "--start", ((long)Math.Round(_videoBar.Start * 1000)).ToString(CultureInfo.InvariantCulture),
-            "--end", ((long)Math.Round(_videoBar.End * 1000)).ToString(CultureInfo.InvariantCulture),
-        };
-        foreach (var t in _tracks)
-        {
-            // Untouched tracks are cut with the clip; moved tracks use their own bars.
-            double start = t.Custom ? t.Bar.Start : _videoBar.Start;
-            double end = t.Custom ? t.Bar.End : _videoBar.End;
-            args.Add("--atrack");
-            args.Add(string.Format(CultureInfo.InvariantCulture, "{0}:{1}:{2}:{3}:{4}", t.Number, t.Keep.IsChecked == true ? 1 : 0,
-                                   (long)Math.Round(start * 1000), (long)Math.Round(end * 1000), (int)t.Volume.Value));
-        }
-
-        if (MixBox.IsChecked == true) args.Add("--mix");
+        var args = EditArgs(source, output);
 
         SaveButton.IsEnabled = false;
         Busy.IsActive = true;
@@ -409,6 +526,28 @@ public sealed partial class EditorPage : Page
             await OpenClipAsync(output);
         }
         else App.Window?.ShowStatus("The clip could not be saved: " + Engine.LastError(), true);
+    }
+
+    /// <summary>The engine job that writes the clip as it is set up on screen (cut, tracks on/off, volumes).</summary>
+    private List<string> EditArgs(string source, string output)
+    {
+        var args = new List<string>
+        {
+            "--edit", source, "--out", output,
+            "--start", ((long)Math.Round(_videoBar.Start * 1000)).ToString(CultureInfo.InvariantCulture),
+            "--end", ((long)Math.Round(_videoBar.End * 1000)).ToString(CultureInfo.InvariantCulture),
+        };
+        foreach (var t in _tracks)
+        {
+            // Untouched tracks are cut with the clip; moved tracks use their own bars.
+            double start = t.Custom ? t.Bar.Start : _videoBar.Start;
+            double end = t.Custom ? t.Bar.End : _videoBar.End;
+            args.Add("--atrack");
+            args.Add(string.Format(CultureInfo.InvariantCulture, "{0}:{1}:{2}:{3}:{4}", t.Number, t.On.IsOn ? 1 : 0,
+                                   (long)Math.Round(start * 1000), (long)Math.Round(end * 1000), (int)t.Volume.Value));
+        }
+        if (MixBox.IsChecked == true) args.Add("--mix");
+        return args;
     }
 
     private async void Delete_Click(object sender, RoutedEventArgs e)
