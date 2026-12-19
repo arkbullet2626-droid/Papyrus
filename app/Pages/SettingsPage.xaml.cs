@@ -40,6 +40,7 @@ public sealed partial class SettingsPage : Page
         SelectByTag(NotifyBox, Engine.GetSaveNotify());
         SelectByTag(BufferBox, s.BufferMode);
         SelectByTag(CodecBox, s.Codec);
+        SelectByTag(EncoderBox, s.Encoder);
         ShowBuffer(s);
         ClipsLocationText.Text = Engine.ClipsDir;
         var v = Assembly.GetExecutingAssembly().GetName().Version;
@@ -73,6 +74,14 @@ public sealed partial class SettingsPage : Page
             catch { }
         }
         App.Window?.ShowStatus("Could not open the Microsoft Store. Search the Store for \"AV1 Video Extension\".", true);
+    }
+
+    private void EncoderBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        var s = Engine.LoadSettings();
+        s.Encoder = TagOf(EncoderBox, 0);
+        Engine.SaveSettings(s);
     }
 
     private void CodecBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

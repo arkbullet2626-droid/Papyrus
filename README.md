@@ -2,9 +2,9 @@
 
 An ultra-light instant-replay game clipper for Windows by Opifex Studios.
 
-Papyrus keeps the last 30 seconds of your screen in memory as compressed video. Press **Ctrl+Shift+F9** and those 30 seconds are saved as an `.mp4`.
+Papyrus keeps the last 30 seconds of your game as compressed video. Press **Ctrl+Shift+F9** and those 30 seconds are saved as an `.mp4`.
 
-**Status: early development.** NVIDIA cards only.
+**Status: early development.** Works on NVIDIA, AMD and Intel graphics.
 
 ## Download
 
@@ -16,27 +16,26 @@ The installer is not code-signed yet, so Windows SmartScreen shows "Windows prot
 
 Open **Papyrus** from the Start menu.
 
-- **Clips** shows your clips as a grid of thumbnails. Rest the pointer on one for 2 seconds to preview it; click it to open the editor.
-- **The editor** plays the clip, shows each sound track on its own row, and lets you shorten the clip, drop or shorten individual sound tracks, change a track's volume, and save the result as a new clip. The picture is never re-encoded.
-- **Settings** has the replay buffer switch (off until you turn it on), Always on, what to record (fullscreen apps and games only, or the whole screen), the save hotkey (Ctrl+Shift+F9 by default), clip length, frame rate, quality and the microphone.
+- **Clips:** click **Start clipping**, and choose what to record (fullscreen games only, or the whole screen), the save hotkey, clip length, quality and frame rate. Your clips appear below as thumbnails, newest first, and new ones show up by themselves. Rest the pointer on a clip to preview it, click it to open the editor, right-click to select clips (then rename, show in folder or delete). Filter by game at the top.
+- **Editor:** shorten the clip frame by frame, switch sound tracks on or off, shorten them, change their volume, and save as a new clip. The picture is never re-encoded. **Export** makes a copy to share: the original, or under 100 / 50 / 10 MB for Discord, and can put it on the clipboard.
+- **Settings:** Always on, what happens when a clip is saved, the video format (HEVC or AV1), the encoder, where the replay buffer is kept (memory or SSD), the microphone.
 
-While the buffer is on, press the hotkey to save the last 30 seconds. High beep = saved, low beep = failed. Clips go to `Videos\Papyrus`.
+Clips go to `Videos\Papyrus`, named after the game. Every clip starts with an "All sound" track (everything blended), followed by the game, Spotify, Discord and microphone on their own tracks.
 
 Closing the window does not stop recording: a small recorder stays in the tray near the clock. Right-click its icon and choose **Exit Papyrus** to quit.
 
-The video is HEVC (H.265). VLC plays it directly; Windows' own players need the "HEVC Video Extensions" add-on from the Microsoft Store.
-
 ## Requirements
 
-- Windows 10 version 1903 or newer (Windows 11 recommended)
-- NVIDIA graphics card with driver 570 or newer
+- Windows 10 version 2004 or newer (Windows 11 recommended)
+- A graphics card that can encode HEVC: NVIDIA GTX 10-series or newer (driver 570+), AMD Radeon RX 400-series / Ryzen with Radeon graphics or newer, Intel 7th-generation Core graphics, Iris Xe or Arc or newer
+- AV1 needs NVIDIA RTX 40-series, AMD Radeon RX 7000-series or Intel Arc or newer
 
 ## How it works
 
 - Capture: Windows Graphics Capture. No hooks, no DLL injection.
-- Colour conversion on the GPU, encoding on the card's NVENC block. A raw frame never leaves the GPU.
+- Colour conversion on the GPU. Encoding on the card's own video encoder: NVENC directly on NVIDIA, Windows' hardware encoder (AMD AMF, Intel Quick Sync) on AMD and Intel. A raw frame never leaves the GPU.
 - Sound is captured per app with WASAPI: the game, Spotify, Discord and an optional microphone each get their own AAC track. No other app is recorded.
-- Only compressed packets are buffered, in one pre-allocated block of RAM.
+- Only compressed packets are buffered, in one pre-allocated block of RAM, or in one file on the SSD.
 - Saving a clip copies packets into an MP4 without re-encoding.
 - No network connections, no telemetry, no accounts.
 

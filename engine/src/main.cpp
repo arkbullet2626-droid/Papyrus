@@ -42,6 +42,7 @@
 #include "control.h"
 #include "notify.h"
 #include "diskring.h"
+#include "mf_encoder.h"
 #include "../../third_party/nv-codec-headers/nvEncodeAPI.h"
 
 #ifndef PAPYRUS_VER
@@ -123,6 +124,7 @@ struct Settings {
     int      delay       = 5;
     int      preset      = 0;       // P3 / P4 / P5, 0 = choose automatically
     int      codec       = 0;       // 0 = HEVC, 1 = AV1 (RTX 40 and newer; falls back to HEVC)
+    int      encoder     = 0;       // 0 = automatic, 1 = NVIDIA NVENC, 2 = Windows hardware encoder (AMD, Intel, NVIDIA)
     bool     bitrateSet  = false;   // false = pick from the quality ladder
     bool     secondsSet  = false;
     bool     replay      = false;   // instant-replay mode: keep the last N seconds in RAM, save on hotkey
@@ -264,6 +266,8 @@ static ID3D11VideoProcessor*    g_vp   = nullptr;
 static uint32_t g_srcW = 0, g_srcH = 0;   // capture size
 static uint32_t g_encW = 0, g_encH = 0;   // encode size (even)
 static wchar_t  g_adapterName[128] = L"";
+static LUID     g_adapterLuid{};
+static bool     g_useMf = false;                 // video goes through the Windows hardware encoder (mf_encoder.h)
 static bool     g_hdrOn = false;
 
 enum { POOL = 4 };                                       // NV12 textures / bitstream buffers / events
@@ -328,10 +332,13 @@ static void createDevice() {
     factory->Release();
     if (!chosen) fatal("Could not find the graphics card that drives the chosen monitor");
     wcsncpy(g_adapterName, chosenDesc.Description, 127);
-    if (chosenDesc.VendorId != 0x10DE)
-        fatal("The monitor is driven by \"%ls\", which is not an NVIDIA card. Milestone 1 supports NVIDIA (NVENC) only; "
-              "AMD and Intel arrive in Milestone 7. If this PC has an NVIDIA card, plug the monitor into it.",
+    g_adapterLuid = chosenDesc.AdapterLuid;
+    // NVENC directly on NVIDIA cards; Windows' own hardware encoder on AMD and Intel (or when chosen)
+    const bool nvidia = chosenDesc.VendorId == 0x10DE;
+    if (g_cfg.encoder == 1 && !nvidia)
+        fatal("NVENC was chosen, but the monitor is driven by \"%ls\", which is not an NVIDIA card. Choose Automatic in Settings.",
               chosenDesc.Description);
+    g_useMf = g_cfg.encoder == 2 || (g_cfg.encoder == 0 && !nvidia);
 
     const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
     D3D_FEATURE_LEVEL got{};
@@ -377,7 +384,10 @@ static void createVideoProcessor() {
         td.Width = g_encW; td.Height = g_encH; td.MipLevels = 1; td.ArraySize = 1;
         td.Format = DXGI_FORMAT_NV12; td.SampleDesc.Count = 1;
         td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET;
-        hrcheck(g_dev->CreateTexture2D(&td, nullptr, &g_nv12[i]), "Create NV12 texture");
+        // the Windows encoders of some cards want to be told the texture feeds a video encoder
+        if (g_useMf) td.BindFlags |= D3D11_BIND_VIDEO_ENCODER;
+        if (FAILED(g_dev->CreateTexture2D(&td, nullptr, &g_nv12[i]))) td.BindFlags = D3D11_BIND_RENDER_TARGET;
+        if (!g_nv12[i]) hrcheck(g_dev->CreateTexture2D(&td, nullptr, &g_nv12[i]), "Create NV12 texture");
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ov{};
         ov.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
         hrcheck(g_vdev->CreateVideoProcessorOutputView(g_nv12[i], g_vpEnum, &ov, &g_nv12View[i]), "Create NV12 output view");
@@ -544,7 +554,28 @@ static void nvcheck(NVENCSTATUS st, const char* what) {
     fatal("NVENC: %s failed (status %d) %s", what, (int)st, detail ? detail : "");
 }
 
+static void initEncoderMf() {
+    char err[200] = "";
+    bool av1 = g_cfg.codec == 1;
+    if (!mfe::init(g_dev, g_adapterLuid, g_encW, g_encH, g_cfg.fps, (uint32_t)g_cfg.bitrateMbps * 1000, (uint32_t)g_cfg.maxrateMbps * 1000,
+                   av1, g_nv12, POOL, err, sizeof err)) {
+        if (!av1) fatal("The Windows video encoder could not start: %s.", err);
+        logf("note: no Windows hardware AV1 encoder here (%s) - recording HEVC instead\n", err);
+        g_cfg.codec = 0;
+        av1 = false;
+        if (!g_cfg.bitrateSet) papyrusTier((uint64_t)g_encW * g_encH, g_cfg.fps, &g_cfg.bitrateMbps, &g_cfg.maxrateMbps);
+        if (!mfe::init(g_dev, g_adapterLuid, g_encW, g_encH, g_cfg.fps, (uint32_t)g_cfg.bitrateMbps * 1000, (uint32_t)g_cfg.maxrateMbps * 1000,
+                       false, g_nv12, POOL, err, sizeof err))
+            fatal("The Windows video encoder could not start: %s.", err);
+    }
+    g_ps.av1 = av1;
+    logf("Encoder: Windows hardware encoder \"%s\"\n", mfe::s.name);
+    g_semWork = CreateSemaphoreW(nullptr, 0, 0x7fffffff, nullptr);
+    g_evSlot = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+}
+
 static void initEncoder() {
+    if (g_useMf) { initEncoderMf(); return; }
     HMODULE dll = LoadLibraryExW(L"nvEncodeAPI64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll) fatal("nvEncodeAPI64.dll not found. Install or update the NVIDIA graphics driver (version 570 or newer).");
     typedef NVENCSTATUS (NVENCAPI *GetMax_t)(uint32_t*);
@@ -701,10 +732,45 @@ static void initEncoder() {
     g_evSlot = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 }
 
+// One encoded frame from either encoder: into the replay buffer (or the file), with the statistics.
+static void deliverVideo(const uint8_t* pkt, uint32_t size, bool isKey, int64_t pts, int64_t submitQpc) {
+    const int64_t dt = qpc() - submitQpc;
+    a_encTicksSum.fetch_add(dt);
+    a_encTicksTotal.fetch_add(dt);
+    if (dt > a_encTicksMax.load()) a_encTicksMax.store(dt);
+    if (dt > a_encTicksMaxAll.load()) a_encTicksMaxAll.store(dt);
+    if (g_cfg.replay) {
+        EnterCriticalSection(&g_replayLock);
+        g_replay.beginPacket();
+        videoToSample(pkt, size, g_ps, [](const uint8_t* d, uint32_t n) { g_replay.write(d, n); });
+        g_replay.endPacket(isKey, pts, 0, (int64_t)((double)submitQpc * 1e7 / (double)g_qpf));
+        LeaveCriticalSection(&g_replayLock);
+    } else if (!g_cfg.discard) {
+        if (g_cfg.raw) g_ring.push(pkt, size);
+        else {
+            const uint32_t sz = videoToSample(pkt, size, g_ps, [](const uint8_t* d, uint32_t n) { g_ring.push(d, n); });
+            g_mp4.addIndexed(sz, isKey);
+        }
+    }
+    a_bytes.fetch_add(size);
+    if (isKey) a_keyframes++;
+}
+
+static void mfPacket(const uint8_t* data, uint32_t size, bool key, int64_t frame) {
+    const bool isKey = key || (g_ps.av1 && av1::sampleHasSeqHeader(data, size));
+    deliverVideo(data, size, isKey, frame, g_submitQpc[frame % POOL]);
+    a_completed++;
+    SetEvent(g_evSlot);
+}
+
 // Encoder output thread: waits for each frame's completion event, copies the packet out, frees the slot.
 static DWORD WINAPI outputThread(void*) {
     DWORD taskIdx = 0;
     AvSetMmThreadCharacteristicsW(L"Capture", &taskIdx);
+    if (g_useMf) {                                       // the Windows encoder announces its own output
+        if (!mfe::runEvents(mfPacket) && !g_outputQuit.load()) fatal("The Windows video encoder stopped working");
+        return 0;
+    }
     for (;;) {
         WaitForSingleObject(g_semWork, INFINITE);
         if (a_completed.load() == a_submitted.load()) {
@@ -719,29 +785,10 @@ static DWORD WINAPI outputThread(void*) {
         lb.outputBitstream = g_bs[idx];
         lb.doNotWait = 0;
         nvcheck(g_nv.nvEncLockBitstream(g_enc, &lb), "LockBitstream");
-        const int64_t dt = qpc() - g_submitQpc[idx];
-        a_encTicksSum.fetch_add(dt);
-        a_encTicksTotal.fetch_add(dt);
-        if (dt > a_encTicksMax.load()) a_encTicksMax.store(dt);
-        if (dt > a_encTicksMaxAll.load()) a_encTicksMaxAll.store(dt);
         const uint8_t* pkt = (const uint8_t*)lb.bitstreamBufferPtr;
         const bool isKey = lb.pictureType == NV_ENC_PIC_TYPE_IDR ||
                            (g_ps.av1 && av1::sampleHasSeqHeader(pkt, lb.bitstreamSizeInBytes));   // AV1 keyframes carry the sequence header
-        if (g_cfg.replay) {
-            EnterCriticalSection(&g_replayLock);
-            g_replay.beginPacket();
-            videoToSample(pkt, lb.bitstreamSizeInBytes, g_ps, [](const uint8_t* d, uint32_t n) { g_replay.write(d, n); });
-            g_replay.endPacket(isKey, (int64_t)lb.outputTimeStamp, 0, (int64_t)((double)g_submitQpc[idx] * 1e7 / (double)g_qpf));
-            LeaveCriticalSection(&g_replayLock);
-        } else if (!g_cfg.discard) {
-            if (g_cfg.raw) g_ring.push(pkt, lb.bitstreamSizeInBytes);
-            else {
-                const uint32_t sz = videoToSample(pkt, lb.bitstreamSizeInBytes, g_ps, [](const uint8_t* d, uint32_t n) { g_ring.push(d, n); });
-                g_mp4.addIndexed(sz, isKey);
-            }
-        }
-        a_bytes.fetch_add(lb.bitstreamSizeInBytes);
-        if (isKey) a_keyframes++;
+        deliverVideo(pkt, lb.bitstreamSizeInBytes, isKey, (int64_t)lb.outputTimeStamp, g_submitQpc[idx]);
         nvcheck(g_nv.nvEncUnlockBitstream(g_enc, g_bs[idx]), "UnlockBitstream");
         nvcheck(g_nv.nvEncUnmapInputResource(g_enc, g_mapped[idx]), "UnmapInputResource");
         a_completed++;
@@ -880,6 +927,14 @@ static DWORD WINAPI captureThread(void*) {
         HRESULT hr = g_vctx->VideoProcessorBlt(g_vp, g_nv12View[idx], 0, 1, &stream);
         if (FAILED(hr)) fatal("GPU colour conversion failed (HRESULT 0x%08lX)", (unsigned long)hr);
 
+        if (g_useMf) {
+            g_submitQpc[idx] = qpc();
+            if (!mfe::submit(idx, (int64_t)framesSubmitted++, resumeIdr)) fatal("The Windows video encoder stopped taking frames");
+            resumeIdr = false;
+            a_submitted++;
+            continue;
+        }
+
         NV_ENC_MAP_INPUT_RESOURCE map{};
         map.version = NV_ENC_MAP_INPUT_RESOURCE_VER;
         map.registeredResource = g_reg[idx];
@@ -999,6 +1054,12 @@ static bool gpuEngineUsage(double* threeD, double* videoEncode, double* other) {
 // ----------------------------------------------------------------------------------------------
 // Releases everything initEncoder() created, so the NVENC session is freed immediately.
 static void destroyEncoder() {
+    if (g_useMf) {
+        mfe::release();
+        CloseHandle(g_semWork);
+        CloseHandle(g_evSlot);
+        return;
+    }
     for (int i = 0; i < POOL; i++) {
         g_nv.nvEncUnregisterResource(g_enc, g_reg[i]);
         g_nv.nvEncDestroyBitstreamBuffer(g_enc, g_bs[i]);
@@ -1031,6 +1092,7 @@ static void destroyEncoder() {
 // so it works on a monitor of any resolution.
 // ----------------------------------------------------------------------------------------------
 static void runBench4k() {
+    if (g_useMf) fatal("The 4K benchmark measures NVENC only. Run it on an NVIDIA card with --encoder nvenc.");
     enum { NSRC = 4, FRAMES = 720, WARMUP = 120 };
     const uint32_t W = g_encW, H = g_encH;
 
@@ -1590,6 +1652,39 @@ static bool makeBlackFrames(uint32_t width, uint32_t height, uint32_t fps, int f
     ID3D11VideoProcessorInputView* view = nullptr;
     hrcheck(g_vdev->CreateVideoProcessorInputView(tex, g_vpEnum, &iv, &view), "Create black input view");
 
+    // NVENC on NVIDIA, else the Windows encoder (an AMD or Intel PC, or a clip made with it): same choice as recording
+    {
+        DXGI_ADAPTER_DESC ad{};
+        IDXGIDevice* dx = nullptr;
+        IDXGIAdapter* adp = nullptr;
+        if (SUCCEEDED(g_dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dx)) && SUCCEEDED(dx->GetAdapter(&adp))) { adp->GetDesc(&ad); adp->Release(); }
+        if (dx) dx->Release();
+        if (ad.VendorId != 0x10DE) g_useMf = true;
+    }
+    if (g_useMf) {
+        initEncoder();
+        if (wantAv1 && g_cfg.codec != 1) return false;
+        ps.av1 = wantAv1;
+        for (int i = 0; i < POOL; i++) {
+            D3D11_VIDEO_PROCESSOR_STREAM stream{};
+            stream.Enable = TRUE;
+            stream.pInputSurface = view;
+            hrcheck(g_vctx->VideoProcessorBlt(g_vp, g_nv12View[i], 0, 1, &stream), "GPU colour conversion");
+        }
+        static std::vector<std::vector<uint8_t>>* s_out;
+        static HevcParamSets* s_ps;
+        s_out = &samples;
+        s_ps = &ps;
+        const bool ok = mfe::encodeAll(POOL, frames, [](const uint8_t* d, uint32_t n, bool, int64_t) {
+            std::vector<uint8_t> sample;
+            videoToSample(d, n, *s_ps, [&](const uint8_t* x, uint32_t k) { sample.insert(sample.end(), x, x + k); });
+            s_out->push_back(std::move(sample));
+        });
+        destroyEncoder();
+        view->Release();
+        tex->Release();
+        return ok && (int)samples.size() == frames && ps.complete();
+    }
     initEncoder();
     if (wantAv1 && g_cfg.codec != 1) return false;      // this card cannot make AV1 frames
     ps.av1 = wantAv1;
@@ -1665,6 +1760,7 @@ static void usage() {
            "  --clip N       replay length in seconds: 15, 30, 60, 120 or 300 (default 30)\n"
            "  --hotkey K     save hotkey, e.g. ctrl+shift+f9 (default) or alt+f10\n"
            "  --autosave N   test helper: save one clip automatically after N seconds\n"
+           "  --encoder E    auto (default: NVENC on NVIDIA, else Windows), nvenc, or windows (AMD, Intel, NVIDIA)\n"
            "  --codec C      hevc (default) or av1 (RTX 40 and newer: smaller files; older cards record HEVC)\n"
            "  --buffer M     replay buffer storage: auto (default; SSD at 4K or for clips over 60 s), ram or disk\n"
            "  --buffer-dir D folder for the SSD buffer file (default %%LOCALAPPDATA%%\\Papyrus\\buffer)\n"
@@ -1728,6 +1824,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (is(L"--tray")) g_cfg.tray = true;
         else if (is(L"--no-hotkey")) g_cfg.noHotkey = true;
         else if (is(L"--game-pid")) g_cfg.gamePid = (DWORD)num(1, 0x7fffffff);
+        else if (is(L"--encoder") && i + 1 < argc) { ++i; g_cfg.encoder = !_wcsicmp(argv[i], L"nvenc") ? 1 : !_wcsicmp(argv[i], L"windows") ? 2 : 0; }
         else if (is(L"--codec") && i + 1 < argc) { ++i; g_cfg.codec = !_wcsicmp(argv[i], L"av1") ? 1 : 0; }
         else if (is(L"--buffer") && i + 1 < argc) { ++i; g_cfg.bufferMode = !wcscmp(argv[i], L"ram") ? 1 : !wcscmp(argv[i], L"disk") ? 2 : 0; }
         else if (is(L"--buffer-dir") && i + 1 < argc) wcsncpy(g_cfg.bufferDir, argv[++i], MAX_PATH - 1);
@@ -1992,6 +2089,7 @@ int wmain(int argc, wchar_t** argv) {
     logf("  Capture       : Windows Graphics Capture, monitor %ux%u, border %s, min-interval %s, cursor %s\n",
          g_srcW, g_srcH, g_borderOff ? "off" : "on (not supported here)", g_minIntervalSet ? "set" : "not available",
          g_cfg.cursor ? "on" : "off");
+    if (g_useMf) logf("  Encoder       : Windows hardware encoder (%s)\n", mfe::s.name);
     logf("  Encode        : %s 8-bit %ux%u @ %d fps, preset P%d, VBR %d/%d Mbps, 1 s GOP, no B-frames\n",
          g_cfg.codec == 1 ? "AV1" : "HEVC", g_encW, g_encH, g_cfg.fps, g_cfg.preset, g_cfg.bitrateMbps, g_cfg.maxrateMbps);
     logf("  Timer         : %s\n", hiRes ? "high-resolution" : "1 ms fallback");
@@ -2128,6 +2226,11 @@ int wmain(int argc, wchar_t** argv) {
     const double cpuAvg = (double)(processCpu100ns() - cpuStart) / 1e7 / runSeconds / ncpu * 100.0;
 
     // Drain the encoder, then flush it
+    if (g_useMf) {
+        g_outputQuit.store(true);
+        mfe::drain();                                    // the output thread ends once everything is out
+        WaitForSingleObject(hOutput, 5000);
+    } else {
     while (a_completed.load() < a_submitted.load()) Sleep(1);
     g_outputQuit.store(true);
     ReleaseSemaphore(g_semWork, 1, nullptr);
@@ -2139,6 +2242,7 @@ int wmain(int argc, wchar_t** argv) {
     eos.completionEvent = g_async ? g_evEos : nullptr;
     g_nv.nvEncEncodePicture(g_enc, &eos);
     if (g_async) WaitForSingleObject(g_evEos, 1000);
+    }
     if (hWriter) {
         g_writerQuit.store(true);
         SetEvent(g_ring.evData);

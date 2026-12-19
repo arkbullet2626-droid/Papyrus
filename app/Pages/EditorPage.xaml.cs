@@ -378,22 +378,28 @@ public sealed partial class EditorPage : Page
     private int _width, _height, _fps;
     private static double s_master = 100;                  // preview volume, kept while Papyrus is open
 
-    private void Scroller_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        RootPanel.Width = Math.Min(1100, e.NewSize.Width);
-        SizePlayer();
-    }
+    private void Scroller_SizeChanged(object sender, SizeChangedEventArgs e) => SizePlayer();
 
-    /// <summary>The player takes the clip's own shape (16:9 for most), as wide as the page allows, so the picture fills it.</summary>
+    /// <summary>
+    /// One centred column holds the top bar, the player and everything below, so their edges line up at any window
+    /// size. The player takes the clip's own shape (16:9 for most), as big as the window allows while leaving room
+    /// to see the clip strip below it; when the height is what limits it, the column narrows to the picture.
+    /// </summary>
     private void SizePlayer()
     {
-        double avail = (double.IsNaN(RootPanel.Width) ? RootPanel.ActualWidth : RootPanel.Width) - RootPanel.Padding.Left - RootPanel.Padding.Right;
-        if (avail <= 0) return;
+        const double pad = 48;                              // 24 on each side
+        double avail = Scroller.ActualWidth - pad - 16;     // 16: room for the scroll bar
+        double viewH = Scroller.ActualHeight;
+        if (avail <= 0 || viewH <= 0) return;
         double ratio = _width > 0 && _height > 0 ? (double)_width / _height : 16.0 / 9.0;
-        double maxH = Math.Max(240, (XamlRoot?.Size.Height ?? 900) * 0.55);
-        double h = Math.Min(avail / ratio, maxH);
-        Player.Width = Math.Floor(h * ratio);
-        Player.Height = Math.Floor(h);
+        double col = Math.Min(avail, 1400);
+        double h = Math.Min(col / ratio, Math.Max(260, viewH * 0.62));
+        double w = h * ratio;
+        col = Math.Max(Math.Min(col, w), Math.Min(avail, 820));   // hug the picture, but never narrower than 820
+        Player.Width = Math.Floor(Math.Min(w, col));
+        Player.Height = Math.Floor(Player.Width / ratio);
+        RootPanel.Width = col + pad;
+        HeaderBar.Width = col + pad;
     }
 
     private double PreviewVolume(TrackRow t) => Math.Min(1.0, t.Volume.Value / 100.0) * s_master / 100.0;

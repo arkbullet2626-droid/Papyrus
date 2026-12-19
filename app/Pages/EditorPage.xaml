@@ -11,7 +11,7 @@
         </Grid.RowDefinitions>
 
         <!-- Always on screen: back, the clip's name, and what you can do with it -->
-        <Grid Padding="24,16,24,8" ColumnSpacing="12">
+        <Grid x:Name="HeaderBar" Padding="24,16,24,8" ColumnSpacing="12" HorizontalAlignment="Center">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -45,12 +45,12 @@
         </Grid>
 
         <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" SizeChanged="Scroller_SizeChanged">
-            <StackPanel x:Name="RootPanel" Padding="24,0,24,32" Spacing="12" MaxWidth="1100" HorizontalAlignment="Left">
+            <StackPanel x:Name="RootPanel" Padding="24,0,24,32" Spacing="12" HorizontalAlignment="Center">
 
                 <!-- The player is sized to the clip's own shape, so there are no black bars beside the picture -->
                 <Grid x:Name="PlayerHost">
                     <MediaPlayerElement x:Name="Player" Height="430" AreTransportControlsEnabled="True" AutoPlay="False"
-                                        Stretch="Uniform" HorizontalAlignment="Left" CornerRadius="8" />
+                                        Stretch="Uniform" HorizontalAlignment="Center" CornerRadius="8" />
                 </Grid>
 
                 <Grid ColumnSpacing="12">

@@ -18,6 +18,7 @@ public sealed class RecorderSettings
     public int CaptureMode;              // 0 = fullscreen games only (just the game window), 1 = whole screen
     public bool Microphone;
     public int Codec;                    // video format: 0 HEVC, 1 AV1
+    public int Encoder;                  // 0 automatic, 1 NVIDIA NVENC, 2 Windows hardware encoder (AMD, Intel, NVIDIA)
     public int BufferMode;               // where the replay buffer lives: 0 automatic, 1 memory, 2 SSD
     public string BufferDir = "";        // SSD buffer folder ("" = %LOCALAPPDATA%\Papyrus\buffer)
 }
@@ -194,6 +195,7 @@ public static class Engine
             CaptureMode = GetPrivateProfileIntW("papyrus", "capture_mode", 0, f) == 1 ? 1 : 0,
             Microphone = GetPrivateProfileIntW("papyrus", "microphone", 0, f) != 0,
             Codec = GetPrivateProfileIntW("papyrus", "codec", 0, f) == 1 ? 1 : 0,
+            Encoder = Math.Clamp((int)GetPrivateProfileIntW("papyrus", "encoder", 0, f), 0, 2),
             BufferMode = Math.Clamp((int)GetPrivateProfileIntW("papyrus", "buffer_mode", 0, f), 0, 2),
             BufferDir = ReadString("buffer_dir", f),
         };
@@ -216,6 +218,7 @@ public static class Engine
         W("capture_mode", s.CaptureMode);
         W("microphone", s.Microphone ? 1 : 0);
         W("codec", s.Codec);
+        W("encoder", s.Encoder);
         W("buffer_mode", s.BufferMode);
         WritePrivateProfileStringW("papyrus", "buffer_dir", s.BufferDir.Replace("\"", ""), f);
         ReloadSettings();
