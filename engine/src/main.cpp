@@ -156,7 +156,7 @@ struct Settings {
     DWORD    gamePid     = 0;       // worker: process whose sound becomes the "Game" track
     HWND     window      = nullptr; // worker: record only this window (the fullscreen game) instead of the whole monitor
     int      bufferMode  = 0;       // replay buffer storage: 0 = automatic, 1 = memory, 2 = SSD
-    wchar_t  bufferDir[MAX_PATH] = L"";   // SSD buffer folder (empty = %LOCALAPPDATA%\Papyrus\buffer)
+    wchar_t  bufferDir[MAX_PATH] = L"";   // SSD buffer folder (empty = %LOCALAPPDATA%\Opifex\Papyrus\buffer)
     bool     mic         = false;   // also record the default microphone as its own track
     bool     noAudio     = false;
     bool     noHotkey    = false;   // worker: the control window owns the hotkey
@@ -1285,6 +1285,7 @@ static int saveNotifyMode() {
 
 static void saveFeedback(bool ok, const wchar_t* detail) {
     const int mode = saveNotifyMode();
+    if (mode & 2) note::loadTheme(g_settingsIni);
     const bool shown = (mode & 2) && note::show(g_monitor, ok ? L"Clip saved" : L"Clip not saved", detail, !ok);
     if ((mode & 1) || ((mode & 2) && !shown)) Beep(ok ? 1200 : 300, ok ? 80 : 150);   // no pop-up possible: beep instead
 }
@@ -1763,7 +1764,7 @@ static void usage() {
            "  --encoder E    auto (default: NVENC on NVIDIA, else Windows), nvenc, or windows (AMD, Intel, NVIDIA)\n"
            "  --codec C      hevc (default) or av1 (RTX 40 and newer: smaller files; older cards record HEVC)\n"
            "  --buffer M     replay buffer storage: auto (default; SSD at 4K or for clips over 60 s), ram or disk\n"
-           "  --buffer-dir D folder for the SSD buffer file (default %%LOCALAPPDATA%%\\Papyrus\\buffer)\n"
+           "  --buffer-dir D folder for the SSD buffer file (default %%LOCALAPPDATA%%\\Opifex\\Papyrus\\buffer)\n"
            "  --game-pid N   record this process's sound as the \"Game\" track (Spotify and Discord get their own; nothing else is recorded)\n"
            "  --mic          also record the default microphone as a separate track\n"
            "  --no-audio     video only\n"
@@ -1871,14 +1872,30 @@ int wmain(int argc, wchar_t** argv) {
 
     g_pauseAtExit = g_cfg.pause;
 
-    // Clips and recordings go to Videos\Papyrus, logs to %LOCALAPPDATA%\Papyrus\logs (both writable without admin rights)
+    // Clips and recordings go to Videos\Papyrus; settings and logs to %LOCALAPPDATA%\Opifex\Papyrus (both writable
+    // without admin rights). Versions before 0.17 used %LOCALAPPDATA%\Papyrus: that folder is moved over once.
     wchar_t outDir[MAX_PATH] = L"", logDir[MAX_PATH] = L"", dataDir[MAX_PATH] = L"";
     PWSTR known = nullptr;
     if (g_cfg.outDir[0]) wcscpy(outDir, g_cfg.outDir);
     else if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos, KF_FLAG_CREATE, nullptr, &known))) swprintf(outDir, MAX_PATH, L"%ls\\Papyrus", known);
     if (known) { CoTaskMemFree(known); known = nullptr; }
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &known))) {
-        swprintf(logDir, MAX_PATH, L"%ls\\Papyrus", known);
+        wchar_t opifex[MAX_PATH], old[MAX_PATH];
+        swprintf(opifex, MAX_PATH, L"%ls\\Opifex", known);
+        swprintf(old, MAX_PATH, L"%ls\\Papyrus", known);
+        swprintf(logDir, MAX_PATH, L"%ls\\Opifex\\Papyrus", known);
+        CreateDirectoryW(opifex, nullptr);
+        if (GetFileAttributesW(logDir) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES &&
+            !MoveFileExW(old, logDir, 0)) {
+            // could not move it whole (something has a file open): bring the settings at least
+            CreateDirectoryW(logDir, nullptr);
+            for (const wchar_t* f : { L"settings.ini", L"clip-games.txt" }) {
+                wchar_t a[MAX_PATH], b[MAX_PATH];
+                swprintf(a, MAX_PATH, L"%ls\\%ls", old, f);
+                swprintf(b, MAX_PATH, L"%ls\\%ls", logDir, f);
+                CopyFileW(a, b, TRUE);
+            }
+        }
         wcscpy(dataDir, logDir);
         CreateDirectoryW(logDir, nullptr);
         wcscat(logDir, L"\\logs");

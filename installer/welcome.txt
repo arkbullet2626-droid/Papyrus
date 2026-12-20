@@ -15,4 +15,5 @@ After setup:
 Exit any older Papyrus first (right-click its tray icon, Exit Papyrus).
 
 Works with NVIDIA, AMD and Intel graphics.
-Papyrus makes no network connections and collects nothing.
+Papyrus makes no network connections and collects nothing. Privacy policy: PRIVACY.txt
+in the install folder. Papyrus is for ages 13 and up.

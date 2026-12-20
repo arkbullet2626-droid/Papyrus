@@ -26,6 +26,7 @@ OutputDir=..\dist
 OutputBaseFilename=Papyrus-Setup-{#AppVersion}
 UninstallDisplayName=Papyrus
 UninstallDisplayIcon={app}\papyrus-engine.exe
+SetupIconFile=..\assets\papyrus.ico
 CloseApplications=yes
 AppMutex=PapyrusControllerMutex,PapyrusAppMutex
 InfoBeforeFile=welcome.txt
@@ -41,13 +42,11 @@ Source: "..\dist\papyrus-engine.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\PRIVACY.md"; DestDir: "{app}"; DestName: "PRIVACY.txt"; Flags: ignoreversion
 Source: "..\third_party\nv-codec-headers\LICENSE.txt"; DestDir: "{app}"; DestName: "THIRD-PARTY-LICENSES.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Papyrus"; Filename: "{app}\app\Papyrus.exe"; WorkingDir: "{app}\app"; Comment: "Your clips, the editor and the recorder settings."
-Name: "{group}\Papyrus clips folder"; Filename: "{app}\papyrus-engine.exe"; Parameters: "--open-clips"; WorkingDir: "{app}"
-Name: "{group}\Papyrus self-test"; Filename: "{app}\papyrus-engine.exe"; Parameters: "--replay --seconds 45 --autosave 40 --pause"; WorkingDir: "{app}"; Comment: "Runs for 45 seconds and saves one clip by itself."
-Name: "{group}\Papyrus 4K benchmark"; Filename: "{app}\papyrus-engine.exe"; Parameters: "--bench4k --pause"; WorkingDir: "{app}"
 Name: "{group}\Uninstall Papyrus"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Papyrus"; Filename: "{app}\app\Papyrus.exe"; WorkingDir: "{app}\app"; Tasks: desktopicon
 
@@ -60,5 +59,25 @@ Type: filesandordirs; Name: "{app}\app"
 ; "Always on" adds this value from inside Papyrus; make sure uninstalling removes it.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Papyrus"; Flags: dontcreatekey uninsdeletevalue
 
+[UninstallDelete]
+; Leftovers from older versions' Start menu entries
+Type: files; Name: "{group}\Papyrus clips folder.lnk"
+Type: files; Name: "{group}\Papyrus self-test.lnk"
+Type: files; Name: "{group}\Papyrus 4K benchmark.lnk"
+
 [Run]
 Filename: "{app}\app\Papyrus.exe"; Description: "Open Papyrus now"; Flags: postinstall nowait skipifsilent
+
+[Code]
+// Uninstalling asks whether to delete Papyrus's settings and logs too (never your clips in Videos\Papyrus).
+// Silent uninstalls keep them, in case of a reinstall.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
+    if MsgBox('Also delete Papyrus''s settings and logs?' + #13#10#13#10 +
+              'Your clips in Videos\Papyrus are kept either way.', mbConfirmation, MB_YESNO) = IDYES then
+    begin
+      DelTree(ExpandConstant('{localappdata}\Opifex\Papyrus'), True, True, True);
+      DelTree(ExpandConstant('{localappdata}\Papyrus'), True, True, True);
+    end;
+end;

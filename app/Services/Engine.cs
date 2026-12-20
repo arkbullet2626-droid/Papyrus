@@ -20,7 +20,7 @@ public sealed class RecorderSettings
     public int Codec;                    // video format: 0 HEVC, 1 AV1
     public int Encoder;                  // 0 automatic, 1 NVIDIA NVENC, 2 Windows hardware encoder (AMD, Intel, NVIDIA)
     public int BufferMode;               // where the replay buffer lives: 0 automatic, 1 memory, 2 SSD
-    public string BufferDir = "";        // SSD buffer folder ("" = %LOCALAPPDATA%\Papyrus\buffer)
+    public string BufferDir = "";        // SSD buffer folder ("" = %LOCALAPPDATA%\Opifex\Papyrus\buffer)
 }
 
 /// <summary>
@@ -34,7 +34,27 @@ public static class Engine
     private const uint MsgReload = WM_APP + 10, MsgArm = WM_APP + 11, MsgSave = WM_APP + 12;
 
     public static string ClipsDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Papyrus");
-    public static string DataDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Papyrus");
+    /// <summary>Settings, logs and the SSD buffer: %LOCALAPPDATA%\Opifex\Papyrus (before 0.17: %LOCALAPPDATA%\Papyrus).</summary>
+    public static string DataDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Opifex", "Papyrus");
+
+    /// <summary>Moves the folder of versions before 0.17 to the Opifex folder, once. The recorder does the same; whichever starts first does it.</summary>
+    public static void MigrateDataDir()
+    {
+        try
+        {
+            string old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Papyrus");
+            if (Directory.Exists(DataDir) || !Directory.Exists(old)) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(DataDir)!);
+            try { Directory.Move(old, DataDir); }
+            catch
+            {
+                Directory.CreateDirectory(DataDir);           // something has a file open: bring the settings at least
+                foreach (var f in new[] { "settings.ini", "clip-games.txt" })
+                    if (File.Exists(Path.Combine(old, f))) File.Copy(Path.Combine(old, f), Path.Combine(DataDir, f), false);
+            }
+        }
+        catch { }
+    }
     private static string IniPath => Path.Combine(DataDir, "settings.ini");
 
     public static string EnginePath

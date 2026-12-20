@@ -18,11 +18,15 @@ Open **Papyrus** from the Start menu.
 
 - **Clips:** click **Start clipping**, and choose what to record (fullscreen games only, or the whole screen), the save hotkey, clip length, quality and frame rate. Your clips appear below as thumbnails, newest first, and new ones show up by themselves. Rest the pointer on a clip to preview it, click it to open the editor, right-click to select clips (then rename, show in folder or delete). Filter by game at the top.
 - **Editor:** shorten the clip frame by frame, switch sound tracks on or off, shorten them, change their volume, and save as a new clip. The picture is never re-encoded. **Export** makes a copy to share: the original, or under 100 / 50 / 10 MB for Discord, and can put it on the clipboard.
-- **Settings:** Always on, what happens when a clip is saved, the video format (HEVC or AV1), the encoder, where the replay buffer is kept (memory or SSD), the microphone.
+- **Settings:** the look (light, dark or match Windows, and an accent colour), Always on, what happens when a clip is saved, the video format (HEVC or AV1), the encoder, where the replay buffer is kept (memory or SSD), the microphone.
 
 Clips go to `Videos\Papyrus`, named after the game. Every clip starts with an "All sound" track (everything blended), followed by the game, Spotify, Discord and microphone on their own tracks.
 
 Closing the window does not stop recording: a small recorder stays in the tray near the clock. Right-click its icon and choose **Exit Papyrus** to quit.
+
+## Privacy
+
+Papyrus makes no internet connections, has no accounts and collects nothing. Clips, settings and logs stay on your PC. Papyrus is for ages 13 and up. Full details: [PRIVACY.md](PRIVACY.md).
 
 ## Requirements
 

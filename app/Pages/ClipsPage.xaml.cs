@@ -44,7 +44,7 @@ public sealed partial class ClipsPage : Page
 
     private const string AllGames = "All games";
 
-    private static readonly SolidColorBrush Amber = new(Windows.UI.Color.FromArgb(255, 0xF2, 0xB5, 0x44));
+    private static SolidColorBrush Amber => Theme.AccentBrush;     // selection colour: the accent
     private static readonly SolidColorBrush Ink = new(Windows.UI.Color.FromArgb(255, 0x0B, 0x09, 0x06));
     private static readonly SolidColorBrush Shade = new(Windows.UI.Color.FromArgb(150, 0, 0, 0));
     private static readonly SolidColorBrush Cream = new(Windows.UI.Color.FromArgb(230, 0xF2, 0xEB, 0xDD));

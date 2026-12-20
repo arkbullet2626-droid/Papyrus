@@ -30,6 +30,8 @@ public partial class App : Application
             return;
         }
 
+        Engine.MigrateDataDir();        // settings moved to %LOCALAPPDATA%\Opifex\Papyrus in 0.17
+        Theme.Load();                   // light / dark and the accent colour, before any control is built
         Engine.EnsureController();      // the small tray program that owns the recorder
         Window = new MainWindow();
         Window.Activate();

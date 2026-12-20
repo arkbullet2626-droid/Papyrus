@@ -8,6 +8,22 @@
         <StackPanel Padding="24,16,24,32" Spacing="16" MaxWidth="820" HorizontalAlignment="Left">
             <TextBlock Text="Settings" Style="{StaticResource PageTitleStyle}" />
 
+            <!-- Appearance -->
+            <Border Style="{StaticResource CardBorderStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Appearance" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <ComboBox x:Name="ThemeBox" Header="Theme" Width="340" SelectionChanged="ThemeBox_SelectionChanged">
+                        <ComboBoxItem Content="Match Windows" Tag="0" />
+                        <ComboBoxItem Content="Dark" Tag="1" />
+                        <ComboBoxItem Content="Light" Tag="2" />
+                    </ComboBox>
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Accent colour" />
+                        <StackPanel x:Name="AccentPanel" Orientation="Horizontal" Spacing="10" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <!-- Clipping -->
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="12">
@@ -79,6 +95,17 @@
                     <TextBlock Text="Clips location" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <TextBlock x:Name="ClipsLocationText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                     <Button Content="Open clips folder" Click="OpenFolder_Click" />
+                </StackPanel>
+            </Border>
+
+            <!-- Privacy -->
+            <Border Style="{StaticResource CardBorderStyle}">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Privacy" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock TextWrapping="Wrap"
+                               Text="Papyrus works entirely on this PC. It makes no internet connections, has no accounts, collects nothing and sends nothing anywhere. Your clips, settings and logs stay on this PC until you delete them or share them yourself. Papyrus never hooks into or injects into games." />
+                    <TextBlock Style="{StaticResource CaptionStyle}" Text="Papyrus is for ages 13 and up." />
+                    <HyperlinkButton Content="Read the full privacy policy" Click="Privacy_Click" Padding="0" />
                 </StackPanel>
             </Border>
 

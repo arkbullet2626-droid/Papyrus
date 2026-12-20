@@ -72,4 +72,7 @@ jobs:
           fi
           notes="docs/releases/v$V.md"
           [ -f "$notes" ] || { mkdir -p docs/releases; echo "Papyrus $V" > "$notes"; }
-          gh release create "v$V" "dist/Papyrus-Setup-$V.exe" --title "Papyrus $V" --notes-file "$notes" --target "$GITHUB_SHA"
+          # Also under fixed names, so ".../releases/latest/download/PapyrusSetup.exe" always gets the newest one
+          cp "dist/Papyrus-Setup-$V.exe" dist/PapyrusSetup.exe
+          cp assets/papyrus-logo.png dist/papyrus-logo.png
+          gh release create "v$V" "dist/Papyrus-Setup-$V.exe" dist/PapyrusSetup.exe dist/papyrus-logo.png --title "Papyrus $V" --notes-file "$notes" --target "$GITHUB_SHA"

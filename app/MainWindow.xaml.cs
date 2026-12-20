@@ -33,6 +33,10 @@ public sealed partial class MainWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        RootGrid.RequestedTheme = Theme.Requested;
+        try { AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "papyrus.ico")); } catch { }
+        RootGrid.ActualThemeChanged += (_, _) => ApplyChrome();   // Windows switched light/dark while "match Windows" is on
+        ApplyChrome();
         try
         {
             AppWindow.Resize(new SizeInt32(1360, 900));
@@ -49,6 +53,26 @@ public sealed partial class MainWindow : Window
         UpdateStateDot();
 
         Nav.SelectedItem = ClipsItem;
+    }
+
+    /// <summary>The minimise / maximise / close buttons follow the app's light or dark look.</summary>
+    public void ApplyChrome()
+    {
+        try
+        {
+            var tb = AppWindow.TitleBar;
+            bool dark = Theme.IsDark(RootGrid);
+            var fg = dark ? Windows.UI.Color.FromArgb(255, 0xED, 0xED, 0xED) : Windows.UI.Color.FromArgb(255, 0x1A, 0x1B, 0x1D);
+            tb.ButtonBackgroundColor = Colors.Transparent;
+            tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+            tb.ButtonForegroundColor = fg;
+            tb.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(255, 0x9B, 0x9E, 0xA4);
+            tb.ButtonHoverBackgroundColor = dark ? Windows.UI.Color.FromArgb(255, 0x1F, 0x20, 0x24) : Windows.UI.Color.FromArgb(255, 0xE2, 0xE2, 0xDF);
+            tb.ButtonHoverForegroundColor = fg;
+            tb.ButtonPressedBackgroundColor = dark ? Windows.UI.Color.FromArgb(255, 0x26, 0x28, 0x2C) : Windows.UI.Color.FromArgb(255, 0xD6, 0xD6, 0xD2);
+            tb.ButtonPressedForegroundColor = fg;
+        }
+        catch { /* cosmetic only */ }
     }
 
     private void UpdateStateDot()

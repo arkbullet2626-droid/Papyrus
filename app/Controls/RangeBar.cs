@@ -54,7 +54,7 @@ public sealed class RangeBar : Grid
         _dimLeft.Fill = _dimRight.Fill = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0));
         _dimLeft.IsHitTestVisible = _dimRight.IsHitTestVisible = false;
         _selection.BorderBrush = accentBrush;
-        _playhead.Fill = new SolidColorBrush(Colors.White);
+        _playhead.Fill = new SolidColorBrush(Papyrus.Services.Theme.Ink(this));
         _playhead.IsHitTestVisible = false;
         _left = MakeHandle(accentBrush, new CornerRadius(6, 0, 0, 6));
         _right = MakeHandle(accentBrush, new CornerRadius(0, 6, 6, 0));

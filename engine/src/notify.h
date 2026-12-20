@@ -17,9 +17,28 @@ static UINT    s_dpi = 96;
 static wchar_t s_title[64] = L"";
 static wchar_t s_detail[128] = L"";
 
-// Opifex colours
-static const COLORREF kBg = RGB(0x15, 0x11, 0x0B), kBorder = RGB(0x2E, 0x26, 0x17), kText = RGB(0xF2, 0xEB, 0xDD),
-                      kSub = RGB(0xA3, 0x96, 0x7E), kAmber = RGB(0xF2, 0xB5, 0x44), kOrange = RGB(0xE0, 0x78, 0x2F);
+// Papyrus colours: graphite or paper-white, and the accent chosen in the app (settings.ini theme / accent)
+static COLORREF kBg = RGB(0x18, 0x19, 0x1C), kBorder = RGB(0x2C, 0x2E, 0x33), kText = RGB(0xED, 0xED, 0xED),
+                kSub = RGB(0x9B, 0x9E, 0xA4), kAmber = RGB(0x7F, 0xB8, 0xA4);
+static const COLORREF kOrange = RGB(0xE5, 0x6B, 0x5D);   // a problem
+
+// Reads the app's look from settings.ini: theme (0 match Windows, 1 dark, 2 light) and accent "#RRGGBB".
+static void loadTheme(const wchar_t* ini) {
+    int mode = ini && ini[0] ? (int)GetPrivateProfileIntW(L"papyrus", L"theme", 0, ini) : 0;
+    bool light = mode == 2;
+    if (mode == 0) {
+        DWORD v = 0, sz = sizeof v;
+        light = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                             L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS && v == 1;
+    }
+    if (light) { kBg = RGB(0xFF, 0xFF, 0xFF); kBorder = RGB(0xE2, 0xE2, 0xDF); kText = RGB(0x1A, 0x1B, 0x1D); kSub = RGB(0x6A, 0x6D, 0x72); }
+    else       { kBg = RGB(0x18, 0x19, 0x1C); kBorder = RGB(0x2C, 0x2E, 0x33); kText = RGB(0xED, 0xED, 0xED); kSub = RGB(0x9B, 0x9E, 0xA4); }
+    wchar_t hex[16] = L"";
+    if (ini && ini[0]) GetPrivateProfileStringW(L"papyrus", L"accent", L"#7FB8A4", hex, 16, ini);
+    const wchar_t* h = hex[0] == L'#' ? hex + 1 : hex;
+    unsigned long v = wcstoul(h, nullptr, 16);
+    kAmber = wcslen(h) == 6 ? RGB((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF) : RGB(0x7F, 0xB8, 0xA4);
+}
 
 static int px(int v) { return MulDiv(v, (int)s_dpi, 96); }
 

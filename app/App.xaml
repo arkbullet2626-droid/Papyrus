@@ -9,9 +9,43 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!-- Papyrus's own look: graphite or paper-white surfaces, one accent colour (Services/Theme.cs) -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="PapyrusBgBrush" Color="#111214" />
+                    <SolidColorBrush x:Key="PapyrusPaneBrush" Color="#0D0E10" />
+                    <SolidColorBrush x:Key="PapyrusSurfaceBrush" Color="#18191C" />
+                    <SolidColorBrush x:Key="PapyrusBorderBrush" Color="#26282C" />
+                    <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#0D0E10" />
+                    <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#0D0E10" />
+                    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#111214" />
+                    <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#26282C" />
+                    <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#EDEDED" />
+                    <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#9B9EA4" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#18191C" />
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#26282C" />
+                    <SolidColorBrush x:Key="ContentDialogBackground" Color="#18191C" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="PapyrusBgBrush" Color="#F5F5F3" />
+                    <SolidColorBrush x:Key="PapyrusPaneBrush" Color="#EDEDEA" />
+                    <SolidColorBrush x:Key="PapyrusSurfaceBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="PapyrusBorderBrush" Color="#E2E2DF" />
+                    <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#EDEDEA" />
+                    <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#EDEDEA" />
+                    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#F5F5F3" />
+                    <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#E2E2DF" />
+                    <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#1A1B1D" />
+                    <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#6A6D72" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#E2E2DF" />
+                    <SolidColorBrush x:Key="ContentDialogBackground" Color="#FFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <Style x:Key="CardBorderStyle" TargetType="Border">
-                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="Background" Value="{ThemeResource PapyrusSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource PapyrusBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="Padding" Value="20" />

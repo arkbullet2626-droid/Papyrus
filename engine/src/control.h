@@ -68,9 +68,10 @@ static NOTIFYICONDATAW g_nid;
 static int    g_dpi = 96;
 static int S(int v) { return MulDiv(v, g_dpi, 96); }
 
-// A round dot drawn at runtime, so the exe needs no icon resource: red = buffer on, grey = off.
-static HICON makeIcon(COLORREF dot) {
-    const int n = 32;
+// The tray icon: the Papyrus icon (resource 1 in the exe) with a small status dot in the corner:
+// red = recording, amber = waiting for a game, none = off. Falls back to a plain dot if the resource is missing.
+static HICON makeIcon(COLORREF dot, bool showDot = true) {
+    const int n = 32;                                   // Windows scales it down for the tray
     BITMAPV5HEADER bi{};
     bi.bV5Size = sizeof bi; bi.bV5Width = n; bi.bV5Height = -n; bi.bV5Planes = 1; bi.bV5BitCount = 32;
     bi.bV5Compression = BI_BITFIELDS;
@@ -78,18 +79,34 @@ static HICON makeIcon(COLORREF dot) {
     uint32_t* px = nullptr;
     HDC dc = GetDC(nullptr);
     HBITMAP color = CreateDIBSection(dc, (BITMAPINFO*)&bi, DIB_RGB_COLORS, (void**)&px, nullptr, 0);
+    if (!color || !px) { ReleaseDC(nullptr, dc); return LoadIconW(nullptr, IDI_APPLICATION); }
+    // the app icon's own pixels, alpha included
+    bool haveArt = false;
+    if (HICON art = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, n, n, LR_DEFAULTCOLOR)) {
+        ICONINFO ai{};
+        if (GetIconInfo(art, &ai)) {
+            BITMAPINFO q{};
+            q.bmiHeader.biSize = sizeof q.bmiHeader; q.bmiHeader.biWidth = n; q.bmiHeader.biHeight = -n;
+            q.bmiHeader.biPlanes = 1; q.bmiHeader.biBitCount = 32; q.bmiHeader.biCompression = BI_RGB;
+            haveArt = ai.hbmColor && GetDIBits(dc, ai.hbmColor, 0, (UINT)n, px, &q, DIB_RGB_COLORS) == n;
+            if (ai.hbmColor) DeleteObject(ai.hbmColor);
+            if (ai.hbmMask) DeleteObject(ai.hbmMask);
+        }
+        DestroyIcon(art);
+    }
     ReleaseDC(nullptr, dc);
-    if (!color || !px) return LoadIconW(nullptr, IDI_APPLICATION);
     const uint32_t rgb = ((uint32_t)GetRValue(dot) << 16) | ((uint32_t)GetGValue(dot) << 8) | GetBValue(dot);
     for (int y = 0; y < n; y++)
         for (int x = 0; x < n; x++) {
-            const double dx = x - 15.5, dy = y - 15.5, d2 = dx * dx + dy * dy;
-            uint32_t c = 0;
-            if (d2 <= 15.0 * 15.0) c = 0xFF1E1E1E;          // dark disc
-            if (d2 <= 13.0 * 13.0) c = 0xFFF2F2F2;          // light ring
-            if (d2 <= 11.0 * 11.0) c = 0xFF1E1E1E;
-            if (d2 <= 7.0 * 7.0)   c = 0xFF000000 | rgb;    // state dot
-            px[y * n + x] = c;
+            uint32_t& c = px[y * n + x];
+            if (!haveArt) {                                   // no icon art: a plain grey disc
+                const double dx = x - 15.5, dy = y - 15.5;
+                c = dx * dx + dy * dy <= 15.0 * 15.0 ? 0xFF2A2C30 : 0;
+            }
+            if (!showDot) continue;
+            const double dx = x - 24.5, dy = y - 24.5, d2 = dx * dx + dy * dy;   // status dot, bottom-right
+            if (d2 <= 7.5 * 7.5) c = 0xFF111214;                                 // dark edge so it reads on any icon
+            if (d2 <= 5.5 * 5.5) c = 0xFF000000 | rgb;
         }
     HBITMAP mask = CreateBitmap(n, n, 1, 1, nullptr);
     ICONINFO ii{};
@@ -403,6 +420,7 @@ static void requestSave() {
     if (workerOn() && !g_paused) { SetEvent(g_evSave); return; }
     if (!g_armed) return;
     const int mode = (int)GetPrivateProfileIntW(L"papyrus", L"save_notify", 3, g_ini);
+    note::loadTheme(g_ini);
     const bool shown = (mode & 2) && note::show(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), L"Clip not saved",
                                                L"No fullscreen game is open.", true);
     if ((mode & 1) || ((mode & 2) && !shown)) Beep(300, 150);
@@ -605,7 +623,7 @@ static HWND mk(const wchar_t* cls, const wchar_t* text, DWORD style, int x, int 
     return h;
 }
 
-// outDir = clips folder, dataDir = %LOCALAPPDATA%\Papyrus, hotkeyText e.g. "Ctrl+Shift+F9"
+// outDir = clips folder, dataDir = %LOCALAPPDATA%\Opifex\Papyrus, hotkeyText e.g. "Ctrl+Shift+F9"
 static int run(bool startHidden, const wchar_t* outDir, const wchar_t* dataDir, const wchar_t* versionText) {
     HANDLE mutex = CreateMutexW(nullptr, TRUE, kMutex);
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {                    // already running: just show it
@@ -630,7 +648,7 @@ static int run(bool startHidden, const wchar_t* outDir, const wchar_t* dataDir, 
     g_font = CreateFontW(-S(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     g_fontBig = CreateFontW(-S(22), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     g_icoOn = makeIcon(RGB(230, 40, 40));
-    g_icoOff = makeIcon(RGB(140, 140, 140));
+    g_icoOff = makeIcon(RGB(140, 140, 140), false);
     g_icoWait = makeIcon(RGB(240, 170, 30));
 
     WNDCLASSEXW wc{};

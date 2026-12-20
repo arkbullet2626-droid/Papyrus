@@ -20,7 +20,7 @@ public sealed partial class EditorPage : Page
     public EditorPage()
     {
         InitializeComponent();
-        _videoBar = new RangeBar(Windows.UI.Color.FromArgb(255, 230, 60, 60), true) { MinLength = 0.25 };
+        _videoBar = new RangeBar(Theme.Accent, true) { MinLength = 0.25 };   // the clip in the accent colour
         _videoBar.RangeChanged += ClipRangeChanged;
         _videoBar.SeekRequested += Seek;
         VideoBarHost.Children.Add(_videoBar);
@@ -177,7 +177,7 @@ public sealed partial class EditorPage : Page
     private void AddTrackRow(int number, string name, double offset)
     {
         var row = new TrackRow { Number = number, Name = name, Offset = offset };
-        var color = TrackColors[_tracks.Count % TrackColors.Length];
+        var color = Theme.TrackColor(this);                // sound tracks in a quieter shade of it
 
         var header = new Grid { ColumnSpacing = 16 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });

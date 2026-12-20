@@ -38,6 +38,8 @@ public sealed partial class SettingsPage : Page
         MicSwitch.IsOn = s.Microphone;
         AlwaysOnSwitch.IsOn = s.AlwaysOn;
         SelectByTag(NotifyBox, Engine.GetSaveNotify());
+        SelectByTag(ThemeBox, Theme.Mode);
+        BuildAccentSwatches();
         SelectByTag(BufferBox, s.BufferMode);
         SelectByTag(CodecBox, s.Codec);
         SelectByTag(EncoderBox, s.Encoder);
@@ -74,6 +76,65 @@ public sealed partial class SettingsPage : Page
             catch { }
         }
         App.Window?.ShowStatus("Could not open the Microsoft Store. Search the Store for \"AV1 Video Extension\".", true);
+    }
+
+    // --- Appearance ---------------------------------------------------------------------------------------------
+    private void ThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        Theme.SetMode(TagOf(ThemeBox, 0));
+    }
+
+    /// <summary>One round swatch per preset, plus "Custom" with a colour picker. The chosen one has a ring.</summary>
+    private void BuildAccentSwatches()
+    {
+        AccentPanel.Children.Clear();
+        string current = Theme.AccentHex;
+        bool matched = false;
+        foreach (var p in Theme.Presets)
+        {
+            bool on = string.Equals(p.Hex, current, StringComparison.OrdinalIgnoreCase);
+            matched |= on;
+            AccentPanel.Children.Add(Swatch(Theme.Parse(p.Hex)!.Value, p.Name, on, () => { Theme.SetAccent(Theme.Parse(p.Hex)!.Value); BuildAccentSwatches(); }));
+        }
+        var picker = new ColorPicker
+        {
+            Color = Theme.Accent, IsAlphaEnabled = false, IsColorPreviewVisible = true,
+            IsMoreButtonVisible = false, IsColorSliderVisible = true, IsHexInputVisible = true,
+        };
+        var apply = new Button { Content = "Use this colour", HorizontalAlignment = HorizontalAlignment.Right, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(picker);
+        panel.Children.Add(apply);
+        var flyout = new Flyout { Content = panel };
+        apply.Click += (_, _) => { flyout.Hide(); Theme.SetAccent(picker.Color); BuildAccentSwatches(); };
+        var custom = new Button
+        {
+            Content = matched ? "Custom..." : "Custom (in use)...", Flyout = flyout, VerticalAlignment = VerticalAlignment.Center,
+        };
+        AccentPanel.Children.Add(custom);
+    }
+
+    private static Button Swatch(Windows.UI.Color c, string name, bool on, Action pick)
+    {
+        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 22, Height = 22, Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(c) };
+        var b = new Button
+        {
+            Content = dot, Padding = new Thickness(4), CornerRadius = new CornerRadius(17), MinWidth = 0, MinHeight = 0,
+            BorderThickness = new Thickness(2),
+            BorderBrush = on ? new Microsoft.UI.Xaml.Media.SolidColorBrush(c) : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        };
+        ToolTipService.SetToolTip(b, name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name + " accent colour");
+        b.Click += (_, _) => pick();
+        return b;
+    }
+
+    private void Privacy_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("https://github.com/arkbullet2626-droid/Papyrus/blob/main/PRIVACY.md") { UseShellExecute = true }); }
+        catch { }
     }
 
     private void EncoderBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

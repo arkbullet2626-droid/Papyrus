@@ -21,12 +21,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
 
-    <Version>0.16.1</Version>
+    <Version>0.17.0</Version>
     <Company>Opifex Studios</Company>
     <Product>Papyrus</Product>
     <Copyright>© 2026 Opifex Studios</Copyright>
     <Description>Instant-replay game clipper: clips, editor and settings.</Description>
+    <ApplicationIcon>..\assets\papyrus.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- the window and taskbar icon, read at run time -->
+    <Content Include="..\assets\papyrus.ico" Link="papyrus.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" />
