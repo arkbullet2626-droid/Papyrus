@@ -17,6 +17,8 @@
 #include <mferror.h>
 #include <codecapi.h>
 #include <vector>
+#include <algorithm>
+#include <dxgi.h>
 #include <cstdint>
 #include <cstdio>
 #include "av1.h"
@@ -88,36 +90,83 @@ static bool init(ID3D11Device* dev, LUID luid, uint32_t width, uint32_t height, 
     s.av1 = av1;
     MFStartup(MF_VERSION, MFSTARTUP_LITE);
 
-    // 1. Find the hardware encoder for this codec on our graphics adapter
+    // 1. The hardware encoders for this codec. On a PC with two graphics chips (an NVIDIA or AMD card plus the
+    //    processor's own graphics) each has its own, and only the one on the card that renders our frames can
+    //    read them. Ask Windows for that card's encoders (MFTEnum2, Windows 10 1703+); otherwise list them all
+    //    and try the ones from the same maker first.
     MFT_REGISTER_TYPE_INFO in{ MFMediaType_Video, MFVideoFormat_NV12 };
     MFT_REGISTER_TYPE_INFO out{ MFMediaType_Video, av1 ? kAv1 : MFVideoFormat_HEVC };
     IMFActivate** acts = nullptr;
     UINT32 count = 0;
-    HRESULT hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &in, &out, &acts, &count);
+    HRESULT hr = E_FAIL;
+    typedef HRESULT(WINAPI * Enum2Fn)(GUID, UINT32, const MFT_REGISTER_TYPE_INFO*, const MFT_REGISTER_TYPE_INFO*, IMFAttributes*, IMFActivate***, UINT32*);
+    if (auto enum2 = (Enum2Fn)GetProcAddress(GetModuleHandleW(L"mfplat.dll"), "MFTEnum2")) {
+        IMFAttributes* filter = nullptr;
+        if (SUCCEEDED(MFCreateAttributes(&filter, 1))) {
+            filter->SetBlob(kAdapterLuid, (const UINT8*)&luid, sizeof luid);
+            hr = enum2(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &in, &out, filter, &acts, &count);
+            filter->Release();
+        }
+    }
+    if (FAILED(hr) || !count) {
+        if (acts) CoTaskMemFree(acts);
+        acts = nullptr; count = 0;
+        hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &in, &out, &acts, &count);
+    }
     if (FAILED(hr) || !count) { snprintf(err, errCap, "this graphics card has no Windows hardware %s encoder", av1 ? "AV1" : "HEVC"); return false; }
-    int pick = 0;
+
+    UINT vendor = 0;                                        // our card's maker, e.g. 10DE NVIDIA, 1002 AMD, 8086 Intel
+    {
+        IDXGIDevice* dx = nullptr; IDXGIAdapter* ad = nullptr;
+        if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dx)) && SUCCEEDED(dx->GetAdapter(&ad))) {
+            DXGI_ADAPTER_DESC d{}; ad->GetDesc(&d); vendor = d.VendorId; ad->Release();
+        }
+        if (dx) dx->Release();
+    }
+    wchar_t ven[16];
+    swprintf(ven, 16, L"VEN_%04X", vendor);
+    std::vector<std::pair<int, UINT32>> order;              // (score, index): same card first, then same maker, then the rest
     for (UINT32 i = 0; i < count; i++) {
+        int score = 0;
         UINT8 blob[sizeof(LUID)]; UINT32 got = 0;
-        if (SUCCEEDED(acts[i]->GetBlob(kAdapterLuid, blob, sizeof blob, &got)) && got == sizeof(LUID) && !memcmp(blob, &luid, sizeof(LUID))) { pick = (int)i; break; }
+        if (SUCCEEDED(acts[i]->GetBlob(kAdapterLuid, blob, sizeof blob, &got)) && got == sizeof(LUID) && !memcmp(blob, &luid, sizeof(LUID))) score += 2;
+        WCHAR* v = nullptr; UINT32 vl = 0;
+        if (SUCCEEDED(acts[i]->GetAllocatedString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, &v, &vl))) {
+            if (_wcsnicmp(v, ven, 8) == 0) score += 1;
+            CoTaskMemFree(v);
+        }
+        order.push_back({ -score, i });
     }
-    WCHAR* friendly = nullptr; UINT32 flen = 0;
-    if (SUCCEEDED(acts[pick]->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute, &friendly, &flen))) {
-        WideCharToMultiByte(CP_UTF8, 0, friendly, -1, s.name, sizeof s.name, nullptr, nullptr);
-        CoTaskMemFree(friendly);
+    std::sort(order.begin(), order.end());
+
+    // 2. Try them in that order until one takes our device: asynchronous mode, then our D3D11 device
+    char tried[400] = "";
+    for (auto& o : order) {
+        IMFActivate* a = acts[o.second];
+        char name[128] = "an encoder";
+        WCHAR* friendly = nullptr; UINT32 flen = 0;
+        if (SUCCEEDED(a->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute, &friendly, &flen))) {
+            WideCharToMultiByte(CP_UTF8, 0, friendly, -1, name, sizeof name, nullptr, nullptr);
+            CoTaskMemFree(friendly);
+        }
+        const char* step = "start";
+        hr = a->ActivateObject(IID_PPV_ARGS(&s.mft));
+        if (SUCCEEDED(hr)) {
+            IMFAttributes* attrs = nullptr;
+            if (SUCCEEDED(s.mft->GetAttributes(&attrs))) { attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE); attrs->Release(); }
+            UINT token = 0;
+            step = "share the graphics device";
+            if (!s.manager) { hr = MFCreateDXGIDeviceManager(&token, &s.manager); if (SUCCEEDED(hr)) hr = s.manager->ResetDevice(dev, token); }
+            if (SUCCEEDED(hr)) { step = "use the graphics device"; hr = s.mft->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)s.manager); }
+        }
+        if (SUCCEEDED(hr)) { strncpy(s.name, name, sizeof s.name - 1); break; }
+        size_t at = strlen(tried);
+        snprintf(tried + at, sizeof tried - at, "%s%s could not %s (0x%08lX)", at ? "; " : "", name, step, (unsigned long)hr);
+        if (s.mft) { a->ShutdownObject(); s.mft->Release(); s.mft = nullptr; }
     }
-    hr = acts[pick]->ActivateObject(IID_PPV_ARGS(&s.mft));
     for (UINT32 i = 0; i < count; i++) acts[i]->Release();
     CoTaskMemFree(acts);
-    if (FAILED(hr)) { snprintf(err, errCap, "could not start the Windows hardware encoder (0x%08lX)", (unsigned long)hr); return false; }
-
-    // 2. Asynchronous mode, our D3D11 device
-    IMFAttributes* attrs = nullptr;
-    if (SUCCEEDED(s.mft->GetAttributes(&attrs))) { attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE); attrs->Release(); }
-    UINT token = 0;
-    if (FAILED(MFCreateDXGIDeviceManager(&token, &s.manager)) || FAILED(s.manager->ResetDevice(dev, token)) ||
-        FAILED(s.mft->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)s.manager))) {
-        snprintf(err, errCap, "the Windows hardware encoder does not accept GPU textures"); release(); return false;
-    }
+    if (!s.mft) { snprintf(err, errCap, "no Windows hardware encoder accepted this graphics card's frames: %s", tried); release(); return false; }
     static const GUID kIidCodecApi = { 0x901db4c7, 0x31ce, 0x41a2, { 0x85, 0xdc, 0x8f, 0xa0, 0xbf, 0x41, 0xb8, 0xda } };
     s.mft->QueryInterface(kIidCodecApi, (void**)&s.api);
     if (FAILED(s.mft->QueryInterface(IID_PPV_ARGS(&s.events)))) { snprintf(err, errCap, "the Windows encoder is not asynchronous"); release(); return false; }
