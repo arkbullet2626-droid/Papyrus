@@ -27,13 +27,13 @@ WizardBackColor=#F5F5F3
 WizardBackColorDynamicDark=#111214
 ; without these, dark mode swaps in Inno Setup's own pictures
 WizardImageFileDynamicDark=art\panel-164.png,art\panel-205.png,art\panel-246.png,art\panel-328.png,art\panel-410.png
-WizardSmallImageFileDynamicDark=art\small-55.png,art\small-69.png,art\small-83.png,art\small-110.png,art\small-138.png
+WizardSmallImageFileDynamicDark=art\small-dark-55.png,art\small-dark-69.png,art\small-dark-83.png,art\small-dark-110.png,art\small-dark-138.png
 #else
 WizardStyle=modern
 #endif
 #if VER >= EncodeVer(6,5,2)
 WizardImageFile=art\panel-164.png,art\panel-205.png,art\panel-246.png,art\panel-328.png,art\panel-410.png
-WizardSmallImageFile=art\small-55.png,art\small-69.png,art\small-83.png,art\small-110.png,art\small-138.png
+WizardSmallImageFile=art\small-light-55.png,art\small-light-69.png,art\small-light-83.png,art\small-light-110.png,art\small-light-138.png
 #endif
 ; Fewer, cleaner pages: welcome, where to install (first install only), shortcut, installing, done.
 DisableWelcomePage=no
@@ -142,6 +142,26 @@ begin
   B.Width := ScaleX(118);
 end;
 
+var
+  PagesHeight: Integer;   // height of the page area above the buttons
+
+// First and last page: the page area covers the whole window so the side panel reaches the bottom, with the
+// buttons on top of it. Every other page stops above the buttons.
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpWelcome) or (CurPageID = wpFinished) then
+  begin
+    WizardForm.OuterNotebook.Height := WizardForm.ClientHeight - WizardForm.OuterNotebook.Top;
+    WizardForm.WizardBitmapImage.Height := WizardForm.OuterNotebook.Height;
+    WizardForm.WizardBitmapImage2.Height := WizardForm.OuterNotebook.Height;
+    WizardForm.BackButton.BringToFront;
+    WizardForm.NextButton.BringToFront;
+    WizardForm.CancelButton.BringToFront;
+  end
+  else
+    WizardForm.OuterNotebook.Height := PagesHeight;
+end;
+
 procedure InitializeWizard();
 var
   Extra, Gap, Top: Integer;
@@ -176,6 +196,7 @@ begin
     Height := ScaleY(30);
     Top := WizardForm.DirEdit.Top + (WizardForm.DirEdit.Height - Height) div 2;
   end;
+  PagesHeight := WizardForm.OuterNotebook.Height;
 end;
 
 function InitializeUninstall(): Boolean;

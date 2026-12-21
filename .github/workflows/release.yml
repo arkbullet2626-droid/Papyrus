@@ -81,6 +81,9 @@ jobs:
             $p = Start-Process $setup -PassThru
             Start-Sleep 8; Shot "setup-welcome-$mode"
             [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 3; Shot "setup-page2-$mode"
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 3; Shot "setup-page3-$mode"
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 40; Shot "setup-finish-$mode"
+            Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -Recurse -ErrorAction SilentlyContinue
             Get-Process Papyrus-Setup* -ErrorAction SilentlyContinue | Stop-Process -Force
             Get-Process | Where-Object { $_.Path -like "$env:TEMP*is-*" } | Stop-Process -Force -ErrorAction SilentlyContinue
             $a = Start-Process dist\app\Papyrus.exe -PassThru
