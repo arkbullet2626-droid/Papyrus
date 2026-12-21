@@ -169,6 +169,8 @@ begin
   with WizardForm.DirBrowseButton do
   begin
     Font.Size := 10;
+    // make room by shortening the folder box, so the two never overlap
+    WizardForm.DirEdit.Width := WizardForm.DirEdit.Width - (ScaleX(104) - Width);
     Left := Left + Width - ScaleX(104);
     Width := ScaleX(104);
     Height := ScaleY(30);
