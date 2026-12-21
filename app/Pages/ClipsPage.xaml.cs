@@ -73,7 +73,7 @@ public sealed partial class ClipsPage : Page
         InitializeComponent();
         _hoverTimer.Tick += HoverTimer_Tick;
         _syncTimer.Tick += (_, _) => { _syncTimer.Stop(); _ = SyncAsync(); };
-        LocationText.Text = "Clips are saved in " + Engine.ClipsDir + ".  Right-click a clip to select it.";
+        ShowLocation();
         Unloaded += (_, _) => Shutdown();
 
         KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;   // no "Ctrl+A" tip under the pointer
@@ -93,6 +93,20 @@ public sealed partial class ClipsPage : Page
     {
         base.OnNavigatedTo(e);
         _bringIntoView = e.Parameter as string;
+        Engine.ClipsDirChanged += OnClipsDirChanged;
+        ShowLocation();
+        StartWatching();
+        _ = SyncAsync();
+    }
+
+    private void ShowLocation() => LocationText.Text = "Right-click a clip to select it. Hover for a preview, click to edit.";
+
+    /// <summary>The clips folder was changed on this page or in Settings: follow the new folder.</summary>
+    private void OnClipsDirChanged()
+    {
+        if (_watcher != null) { _watcher.EnableRaisingEvents = false; _watcher.Dispose(); _watcher = null; }
+        ClearSelection();
+        StopPreview();
         StartWatching();
         _ = SyncAsync();
     }
@@ -105,6 +119,7 @@ public sealed partial class ClipsPage : Page
 
     private void Shutdown()
     {
+        Engine.ClipsDirChanged -= OnClipsDirChanged;
         _generation++;
         _hoverTimer.Stop();
         _syncTimer.Stop();

@@ -581,7 +581,12 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_ALWAYS: setAlwaysOn(!g_alwaysOn); updateUi(nullptr); return 0;
         case IDC_SAVE:   requestSave(); return 0;
         case IDC_OPEN:   showWindow(); return 0;
-        case IDM_FOLDER: ShellExecuteW(nullptr, L"open", g_out, nullptr, nullptr, SW_SHOWNORMAL); return 0;
+        case IDM_FOLDER: {                                  // the folder picked in the app, else the default
+            wchar_t d[MAX_PATH] = L"";
+            GetPrivateProfileStringW(L"papyrus", L"clips_dir", L"", d, MAX_PATH, g_ini);
+            ShellExecuteW(nullptr, L"open", d[0] && GetFileAttributesW(d) != INVALID_FILE_ATTRIBUTES ? d : g_out, nullptr, nullptr, SW_SHOWNORMAL);
+            return 0;
+        }
         case IDM_SHOW:   showWindow(); return 0;
         case IDM_EXIT:   quit(); return 0;
         }

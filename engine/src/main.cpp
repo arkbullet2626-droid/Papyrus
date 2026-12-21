@@ -1485,6 +1485,21 @@ static bool buildAllSound(const std::vector<AudioPkt>* tracks, const int64_t* st
 }
 
 // Writes the last g_cfg.clip seconds from the replay ring to a faststart MP4. No re-encode: packets are copied as they are.
+// The clips folder: settings.ini [papyrus] clips_dir when the user picked one in the app and it can be used,
+// otherwise the default (Videos\\Papyrus, or --outdir). Read at every save, so changing it needs no restart.
+static void clipsFolder(wchar_t* out) {
+    wchar_t d[MAX_PATH] = L"";
+    if (!g_cfg.outDir[0] && g_settingsIni[0])
+        GetPrivateProfileStringW(L"papyrus", L"clips_dir", L"", d, MAX_PATH, g_settingsIni);
+    if (d[0]) {
+        SHCreateDirectoryExW(nullptr, d, nullptr);
+        const DWORD a = GetFileAttributesW(d);
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) { wcscpy(out, d); return; }
+        logf("  [save] clips folder %ls is not usable, saving to %ls instead\n", d, g_outDir);
+    }
+    wcscpy(out, g_outDir);
+}
+
 static void saveClip() {
     const int64_t t0 = qpc();
     static std::vector<AudioPkt> audioPkts[Mp4Mux::MAX_TRACKS];   // kept between saves, so their memory is reused
@@ -1554,14 +1569,16 @@ static void saveClip() {
     SYSTEMTIME now; GetLocalTime(&now);
     wchar_t path[MAX_PATH];
     wchar_t source[64];
+    wchar_t dir[MAX_PATH];
+    clipsFolder(dir);                                   // read now, so a folder change in the app applies right away
     clipSourceName(source, 64);
-    swprintf(path, MAX_PATH, L"%ls\\%ls %04d-%02d-%02d %02d-%02d-%02d.mp4", g_outDir, source,
+    swprintf(path, MAX_PATH, L"%ls\\%ls %04d-%02d-%02d %02d-%02d-%02d.mp4", dir, source,
              now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
     for (int n = 2; GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES && n < 100; n++)   // two saves in the same second
-        swprintf(path, MAX_PATH, L"%ls\\%ls %04d-%02d-%02d %02d-%02d-%02d (%d).mp4", g_outDir, source,
+        swprintf(path, MAX_PATH, L"%ls\\%ls %04d-%02d-%02d %02d-%02d-%02d (%d).mp4", dir, source,
                  now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, n);
     HANDLE f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (f == INVALID_HANDLE_VALUE) { logf("  [save] could not create %ls (Windows error %lu)\n", path, GetLastError()); saveFeedback(false, L"Could not create the file in Videos\\Papyrus."); a_clipsFailed++; return; }
+    if (f == INVALID_HANDLE_VALUE) { logf("  [save] could not create %ls (Windows error %lu)\n", path, GetLastError()); saveFeedback(false, L"Could not create the file in your clips folder. Check it still exists in Papyrus."); a_clipsFailed++; return; }
 
     bool ok = true;
     DWORD wr = 0;

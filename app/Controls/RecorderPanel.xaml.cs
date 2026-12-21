@@ -29,8 +29,8 @@ public sealed partial class RecorderPanel : UserControl
     {
         InitializeComponent();
         _poll.Tick += (_, _) => RefreshState();
-        Loaded += (_, _) => { LoadSettings(); RefreshState(); _poll.Start(); };
-        Unloaded += (_, _) => _poll.Stop();
+        Loaded += (_, _) => { LoadSettings(); RefreshState(); ShowFolder(); Engine.ClipsDirChanged += OnClipsDirChanged; _poll.Start(); };
+        Unloaded += (_, _) => { _poll.Stop(); Engine.ClipsDirChanged -= OnClipsDirChanged; };
     }
 
     private static void SelectByTag(ComboBox box, int value)
@@ -110,6 +110,26 @@ public sealed partial class RecorderPanel : UserControl
     }
 
     private void SaveNow_Click(object sender, RoutedEventArgs e) => Engine.SaveClipNow();
+
+    // --- Where clips are saved ------------------------------------------------------------------------------------
+    private void ShowFolder()
+    {
+        FolderText.Text = Engine.ClipsDir;
+        ToolTipService.SetToolTip(FolderText, Engine.ClipsDir);
+        DefaultFolderButton.Visibility = Engine.ClipsDirIsDefault ? Visibility.Collapsed : Visibility.Visible;
+    }
+    private void OnClipsDirChanged() => DispatcherQueue.TryEnqueue(ShowFolder);
+    private async void ChangeFolder_Click(object sender, RoutedEventArgs e) => await ClipsFolder.ChangeAsync(XamlRoot);
+    private async void DefaultFolder_Click(object sender, RoutedEventArgs e) => await ClipsFolder.UseDefaultAsync(XamlRoot);
+    private void OpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(Engine.ClipsDir);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Engine.ClipsDir) { UseShellExecute = true });
+        }
+        catch (Exception ex) { App.Window?.ShowStatus(ex.Message, true); }
+    }
 
     // --- Tile layout: 5 across on a wide window, 3 + 2 on a medium one, 2 + 2 + 1 on a narrow one --------------------
     private int _tileCols;

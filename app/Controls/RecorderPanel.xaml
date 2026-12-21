@@ -10,6 +10,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- Start / stop clipping and what the recorder is doing -->
@@ -133,7 +134,39 @@
                 </Border>
             </Grid>
 
-            <Grid Grid.Row="2" ColumnSpacing="8">
+            <!-- Where clips are saved -->
+            <Border Grid.Row="2" Style="{StaticResource TileBorderStyle}" Margin="0,-8,0,0">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource IconChipStyle}" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="14" Foreground="{ThemeResource PapyrusAccentBrush}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                        <TextBlock Text="Save clips to" Style="{StaticResource TileLabelStyle}" />
+                        <TextBlock x:Name="FolderText" TextTrimming="CharacterEllipsis" FontSize="13" IsTextSelectionEnabled="True" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Click="ChangeFolder_Click" VerticalAlignment="Center"
+                            ToolTipService.ToolTip="Pick another folder for new clips">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE8DA;" FontSize="14" />
+                            <TextBlock Text="Change" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="DefaultFolderButton" Grid.Column="3" Content="Use default" Click="DefaultFolder_Click" VerticalAlignment="Center"
+                            ToolTipService.ToolTip="Go back to Videos\Papyrus" />
+                    <Button Grid.Column="4" Click="OpenFolder_Click" VerticalAlignment="Center" ToolTipService.ToolTip="Open the clips folder">
+                        <FontIcon Glyph="&#xE838;" FontSize="14" />
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="3" ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />

@@ -44,7 +44,9 @@ public sealed partial class SettingsPage : Page
         SelectByTag(CodecBox, s.Codec);
         SelectByTag(EncoderBox, s.Encoder);
         ShowBuffer(s);
-        ClipsLocationText.Text = Engine.ClipsDir;
+        ShowClipsDir();
+        Engine.ClipsDirChanged -= ShowClipsDir;            // once, however often the page is loaded
+        Engine.ClipsDirChanged += ShowClipsDir;
         var v = Assembly.GetExecutingAssembly().GetName().Version;
         VersionText.Text = v == null ? "Papyrus" : $"Papyrus {v.Major}.{v.Minor}.{v.Build}  ·  Opifex Studios";
         _loading = false;
@@ -192,6 +194,20 @@ public sealed partial class SettingsPage : Page
     {
         if (!_loading) Engine.SetSaveNotify(TagOf(NotifyBox, 3));
     }
+
+    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        Engine.ClipsDirChanged -= ShowClipsDir;
+    }
+
+    private void ShowClipsDir()
+    {
+        ClipsLocationText.Text = Engine.ClipsDir + (Engine.ClipsDirIsDefault ? "  (default)" : "");
+        DefaultClipsDirButton.Visibility = Engine.ClipsDirIsDefault ? Visibility.Collapsed : Visibility.Visible;
+    }
+    private async void ChangeClipsDir_Click(object sender, RoutedEventArgs e) => await ClipsFolder.ChangeAsync(XamlRoot);
+    private async void DefaultClipsDir_Click(object sender, RoutedEventArgs e) => await ClipsFolder.UseDefaultAsync(XamlRoot);
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {

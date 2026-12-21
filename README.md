@@ -20,7 +20,7 @@ Open **Papyrus** from the Start menu.
 - **Editor:** shorten the clip frame by frame, switch sound tracks on or off, shorten them, change their volume, and save as a new clip. The picture is never re-encoded. **Export** makes a copy to share: the original, or under 100 / 50 / 10 MB for Discord, and can put it on the clipboard.
 - **Settings:** the look (light, dark or match Windows, and an accent colour), Always on, what happens when a clip is saved, the video format (HEVC or AV1), the encoder, where the replay buffer is kept (memory or SSD), the microphone.
 
-Clips go to `Videos\Papyrus`, named after the game. Every clip starts with an "All sound" track (everything blended), followed by the game, Spotify, Discord and microphone on their own tracks.
+Clips go to `Videos\Papyrus` (or any folder you pick on the Clips page), named after the game. Every clip starts with an "All sound" track (everything blended), followed by the game, Spotify, Discord and microphone on their own tracks.
 
 Closing the window does not stop recording: a small recorder stays in the tray near the clock. Right-click its icon and choose **Exit Papyrus** to quit.
 

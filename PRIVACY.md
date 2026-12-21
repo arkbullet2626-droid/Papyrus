@@ -1,6 +1,6 @@
 # Papyrus Privacy Policy
 
-Papyrus by Opifex Studios · Version 0.17.0 · Effective December 20, 2026
+Papyrus by Opifex Studios · Version 0.19.0 · Effective December 21, 2026
 Privacy contact: Rythm, support@opifexstudios.ca
 
 ## The short version
@@ -25,7 +25,7 @@ Nothing is recorded until you click **Start clipping** (or turn on **Always on**
 
 Opifex Studios can't see any of these.
 
-- **Clips:** `Videos\Papyrus`, as MP4 files. Exports go to `Videos\Papyrus\Exports`. They stay until you delete them. Uninstalling Papyrus never deletes them.
+- **Clips:** `Videos\Papyrus`, or another folder on your PC that you choose in Papyrus, as MP4 files. Exports go to an `Exports` folder inside it. They stay until you delete them. Uninstalling Papyrus never deletes them.
 - **Settings and logs:** `%LOCALAPPDATA%\Opifex\Papyrus`:
   - `settings.ini`: your choices in Papyrus.
   - `clip-games.txt`: which game a clip belongs to, for clips you've renamed in Papyrus.
@@ -49,7 +49,7 @@ Opifex Studios can't see any of these.
 
 ## Deleting your data
 
-- **Clips:** delete them in Papyrus (right-click to select, then Delete) or in `Videos\Papyrus`.
+- **Clips:** delete them in Papyrus (right-click to select, then Delete) or in your clips folder (`Videos\Papyrus` unless you chose another).
 - **Settings and logs:** exit Papyrus (right-click its tray icon, Exit Papyrus), then delete `%LOCALAPPDATA%\Opifex\Papyrus`.
 - **Uninstalling:** Windows Settings > Apps > Installed apps > Papyrus > Uninstall. This removes the program, its Start menu entries and its startup entry. Choose **Yes** when asked "Also delete Papyrus's settings and logs?" to delete `%LOCALAPPDATA%\Opifex\Papyrus` too. Your clips are kept either way.
 

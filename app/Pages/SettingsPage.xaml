@@ -99,6 +99,15 @@
                 <StackPanel Spacing="10">
                     <TextBlock Text="Clips location" Style="{StaticResource SectionTitleStyle}" />
                     <TextBlock x:Name="ClipsLocationText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Click="ChangeClipsDir_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8DA;" FontSize="14" />
+                                <TextBlock Text="Change folder" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="DefaultClipsDirButton" Content="Use the default folder" Click="DefaultClipsDir_Click" />
+                    </StackPanel>
                     <Button Click="OpenFolder_Click">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE838;" FontSize="14" />

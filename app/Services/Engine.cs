@@ -33,7 +33,75 @@ public static class Engine
     private const uint WM_APP = 0x8000;
     private const uint MsgReload = WM_APP + 10, MsgArm = WM_APP + 11, MsgSave = WM_APP + 12;
 
-    public static string ClipsDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Papyrus");
+    /// <summary>Where clips go unless the user picks another folder: Videos\Papyrus.</summary>
+    public static string DefaultClipsDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Papyrus");
+
+    private static string? s_clipsDir;
+    /// <summary>The clips folder: the one picked on the Clips page or in Settings (settings.ini clips_dir), else the default.</summary>
+    public static string ClipsDir
+    {
+        get
+        {
+            if (s_clipsDir == null)
+            {
+                string d = "";
+                try { d = ReadString("clips_dir", IniPath); } catch { }
+                s_clipsDir = string.IsNullOrWhiteSpace(d) ? DefaultClipsDir : d;
+            }
+            return s_clipsDir;
+        }
+    }
+    public static bool ClipsDirIsDefault => string.Equals(Path.GetFullPath(ClipsDir).TrimEnd('\\'), Path.GetFullPath(DefaultClipsDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Raised on the UI thread after the clips folder changes, so pages can follow it.</summary>
+    public static event Action? ClipsDirChanged;
+
+    /// <summary>
+    /// Switches the clips folder (null = back to the default). Checks Papyrus can write there first.
+    /// Returns a problem to show, or null when it worked. The recorder picks it up at its next save.
+    /// </summary>
+    public static string? SetClipsDir(string? dir)
+    {
+        string target = string.IsNullOrWhiteSpace(dir) ? DefaultClipsDir : Path.GetFullPath(dir);
+        try
+        {
+            Directory.CreateDirectory(target);
+            string probe = Path.Combine(target, ".papyrus-write-test");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+        }
+        catch (Exception e) { return "Papyrus can't save clips in that folder: " + e.Message; }
+        try
+        {
+            Directory.CreateDirectory(DataDir);
+            bool isDefault = string.Equals(target.TrimEnd('\\'), DefaultClipsDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            WritePrivateProfileStringW("papyrus", "clips_dir", isDefault ? "" : target, IniPath);
+        }
+        catch (Exception e) { return "Could not save the setting: " + e.Message; }
+        s_clipsDir = null;
+        ReloadSettings();
+        ClipsDirChanged?.Invoke();
+        return null;
+    }
+
+    /// <summary>Moves the clips (*.mp4) from one folder to another, skipping any whose name is already taken there.</summary>
+    public static (int Moved, int Skipped) MoveClips(string from, string to)
+    {
+        int moved = 0, skipped = 0;
+        if (!Directory.Exists(from)) return (0, 0);
+        foreach (var f in Directory.GetFiles(from, "*.mp4"))
+        {
+            string dest = Path.Combine(to, Path.GetFileName(f));
+            try
+            {
+                if (File.Exists(dest)) { skipped++; continue; }
+                File.Move(f, dest);                         // across drives this copies, then deletes the original
+                moved++;
+            }
+            catch { skipped++; }
+        }
+        return (moved, skipped);
+    }
     /// <summary>Settings, logs and the SSD buffer: %LOCALAPPDATA%\Opifex\Papyrus (before 0.17: %LOCALAPPDATA%\Papyrus).</summary>
     public static string DataDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Opifex", "Papyrus");
 
