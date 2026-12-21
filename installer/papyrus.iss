@@ -302,7 +302,7 @@ var
 begin
   if IsDarkInstallMode then UiPrefix := 'dark-' else UiPrefix := 'light-';
   UiPrefix := UiPrefix + IntToStr(PictureSize) + '-';
-  ExtractTemporaryFiles(UiPrefix + '*.png');
+  ExtractTemporaryFiles('{tmp}\' + UiPrefix + '*.png');
 
   // grow the window at the bottom only, so the pages keep their size and the buttons get the new space
   Extra := ScaleY(20);
