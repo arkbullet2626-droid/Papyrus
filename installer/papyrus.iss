@@ -164,6 +164,16 @@ begin
   WizardForm.CancelButton.Left := WizardForm.ClientWidth - ScaleX(20) - WizardForm.CancelButton.Width;
   WizardForm.NextButton.Left := WizardForm.CancelButton.Left - Gap - WizardForm.NextButton.Width;
   WizardForm.BackButton.Left := WizardForm.NextButton.Left - Gap - WizardForm.BackButton.Width;
+
+  // the folder page's Browse button to match, lined up with the folder box
+  with WizardForm.DirBrowseButton do
+  begin
+    Font.Size := 10;
+    Left := Left + Width - ScaleX(104);
+    Width := ScaleX(104);
+    Height := ScaleY(30);
+    Top := WizardForm.DirEdit.Top + (WizardForm.DirEdit.Height - Height) div 2;
+  end;
 end;
 
 function InitializeUninstall(): Boolean;

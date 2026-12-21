@@ -452,15 +452,11 @@ public sealed partial class ClipsPage : Page
     {
         var paths = SelectedInOrder();
         if (paths.Count == 0) return;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = paths.Count == 1 ? "Move this clip to the Recycle Bin?" : $"Move {paths.Count} clips to the Recycle Bin?",
-            Content = "You can get them back from the Recycle Bin.",
-            PrimaryButtonText = "Move to Recycle Bin",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
+        var dialog = Dialogs.Create(XamlRoot,
+            paths.Count == 1 ? "Delete this clip?" : $"Delete {paths.Count} clips?",
+            Dialogs.Message("\uE74D", (paths.Count == 1 ? "It will be moved" : "They will be moved") + " to the Recycle Bin. You can get "
+                + (paths.Count == 1 ? "it" : "them") + " back from there.", danger: true),
+            "Move to Recycle Bin", danger: true);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
         _hoverTimer.Stop();
@@ -480,21 +476,22 @@ public sealed partial class ClipsPage : Page
         if (paths.Count != 1) return;
         string oldPath = paths[0];
         string dir = System.IO.Path.GetDirectoryName(oldPath) ?? Engine.ClipsDir;
-        var box = new TextBox { Text = System.IO.Path.GetFileNameWithoutExtension(oldPath), SelectionStart = 0 };
-        box.SelectAll();
-        var error = new TextBlock { Style = (Style)Application.Current.Resources["CaptionStyle"], Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
-        var panel = new StackPanel();
-        panel.Children.Add(box);
-        panel.Children.Add(error);
-        var dialog = new ContentDialog
+        var box = new TextBox
         {
-            XamlRoot = XamlRoot,
-            Title = "Rename clip",
-            Content = panel,
-            PrimaryButtonText = "Rename",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
+            Text = System.IO.Path.GetFileNameWithoutExtension(oldPath), SelectionStart = 0, Header = "New name",
+            FontSize = 15, Padding = new Thickness(12, 9, 12, 10), CornerRadius = new CornerRadius(10),
         };
+        box.SelectAll();
+        var error = new TextBlock
+        {
+            Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap,
+            Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE5, 0x6B, 0x6B)),
+        };
+        var panel = new StackPanel { Spacing = 4 };
+        panel.Children.Add(box);
+        panel.Children.Add(new TextBlock { Text = "The .mp4 ending is kept for you.", Style = (Style)Application.Current.Resources["CaptionStyle"] });
+        panel.Children.Add(error);
+        var dialog = Dialogs.Create(XamlRoot, "Rename clip", panel, "Rename");
         string? newPath = null;
         dialog.PrimaryButtonClick += (_, args) =>
         {

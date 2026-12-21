@@ -109,6 +109,12 @@
             <SolidColorBrush x:Key="PapyrusAccentBrush" Color="#7FB8A4" />
             <SolidColorBrush x:Key="PapyrusAccentSoftBrush" Color="#267FB8A4" />
 
+            <!-- every plain button: roomier and rounder (buttons with their own style set this themselves) -->
+            <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Padding" Value="16,8,16,9" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+
             <Style x:Key="CardBorderStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource PapyrusSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource PapyrusBorderBrush}" />

@@ -30,14 +30,19 @@
                     <TextBlock x:Name="ExportProgressText" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" />
                 </StackPanel>
                 <ProgressRing x:Name="Busy" IsActive="False" Width="24" Height="24" />
-                <Button x:Name="ExportButton" Click="Export_Click" IsEnabled="False" Style="{StaticResource AccentButtonStyle}"
+                <Button x:Name="ExportButton" Click="Export_Click" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" Padding="18,8,18,9" CornerRadius="8"
                         ToolTipService.ToolTip="Make a copy to share: the original, or made smaller for Discord">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE72D;" FontSize="14" />
                         <TextBlock Text="Export" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="SaveButton" Content="Save as a new clip" Click="Save_Click" IsEnabled="False" />
+                <Button x:Name="SaveButton" Click="Save_Click" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                        <TextBlock Text="Save as a new clip" />
+                    </StackPanel>
+                </Button>
                 <Button x:Name="DeleteButton" Click="Delete_Click" IsEnabled="False" ToolTipService.ToolTip="Delete this clip">
                     <FontIcon Glyph="&#xE74D;" FontSize="14" />
                 </Button>

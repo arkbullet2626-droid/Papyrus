@@ -74,7 +74,12 @@
                         <TextBlock x:Name="BufferDirText" Style="{StaticResource CaptionStyle}" IsTextSelectionEnabled="True" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="Change folder" Click="ChangeBufferDir_Click" />
+                        <Button Click="ChangeBufferDir_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8DA;" FontSize="14" />
+                        <TextBlock Text="Change folder" />
+                    </StackPanel>
+                </Button>
                         <Button x:Name="DefaultDirButton" Content="Use the default folder" Click="DefaultBufferDir_Click" />
                     </StackPanel>
                 </StackPanel>
@@ -94,7 +99,12 @@
                 <StackPanel Spacing="10">
                     <TextBlock Text="Clips location" Style="{StaticResource SectionTitleStyle}" />
                     <TextBlock x:Name="ClipsLocationText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                    <Button Content="Open clips folder" Click="OpenFolder_Click" />
+                    <Button Click="OpenFolder_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE838;" FontSize="14" />
+                        <TextBlock Text="Open clips folder" />
+                    </StackPanel>
+                </Button>
                 </StackPanel>
             </Border>
 

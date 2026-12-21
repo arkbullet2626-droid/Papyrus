@@ -22,7 +22,12 @@
             <TextBlock Text="Clips" Style="{StaticResource PageTitleStyle}" />
             <ComboBox x:Name="GameBox" Grid.Column="1" MinWidth="200" VerticalAlignment="Center" Visibility="Collapsed"
                       SelectionChanged="GameBox_SelectionChanged" />
-            <Button Grid.Column="2" Content="Open clips folder" Click="OpenFolder_Click" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Click="OpenFolder_Click" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE838;" FontSize="14" />
+                        <TextBlock Text="Open clips folder" />
+                    </StackPanel>
+                </Button>
         </Grid>
 
         <!-- Start / stop clipping and the recording choices -->
@@ -41,11 +46,36 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="SelectionText" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <Button Grid.Column="1" Content="Select all" Click="SelectAll_Click" />
-                <Button x:Name="RenameButton" Grid.Column="2" Content="Rename" Click="Rename_Click" />
-                <Button Grid.Column="3" Content="Show in folder" Click="ShowInFolder_Click" />
-                <Button Grid.Column="4" Content="Delete" Click="Delete_Click" />
-                <Button Grid.Column="5" Content="Done" Click="Done_Click" Style="{StaticResource AccentButtonStyle}" />
+                <Button Grid.Column="1" Click="SelectAll_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8B3;" FontSize="14" />
+                        <TextBlock Text="Select all" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="RenameButton" Grid.Column="2" Click="Rename_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8AC;" FontSize="14" />
+                        <TextBlock Text="Rename" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="3" Click="ShowInFolder_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE838;" FontSize="14" />
+                        <TextBlock Text="Show in folder" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="4" Click="Delete_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE74D;" FontSize="14" />
+                        <TextBlock Text="Delete" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="5" Click="Done_Click" Style="{StaticResource AccentButtonStyle}" Padding="16,8,16,9" CornerRadius="8">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE73E;" FontSize="14" />
+                        <TextBlock Text="Done" />
+                    </StackPanel>
+                </Button>
             </Grid>
         </Grid>
 

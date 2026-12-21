@@ -426,34 +426,30 @@ public sealed partial class EditorPage : Page
         double seconds = Math.Max(0.1, _videoBar.End - _videoBar.Start);
         double estimateMb = new FileInfo(source).Length / 1048576.0 * seconds / Math.Max(0.1, _duration);
 
-        // The choices: the original, and the size limits it is actually bigger than
-        var options = new RadioButtons { Header = $"This clip as it is set up now: about {estimateMb:0} MB, {Clock(seconds)}" };
-        foreach (var c in Exporter.Choices)
+        // The choices as big cards: the original, and the size limits the clip is actually bigger than
+        var choices = Exporter.Choices
+            .Where(c => c.LimitMb <= 0 || c.LimitMb < estimateMb)
+            .Select(c => (Glyph: c.LimitMb > 0 ? "\uE73F" : "\uE740", Title: c.Label, Detail: c.Detail, Tag: (object)c));
+        var cards = Dialogs.OptionCards(choices, out var selected);
+        var (clipRow, clipSwitch) = Dialogs.SwitchRow("Copy to the clipboard when done",
+            "Then paste it into Discord with Ctrl+V", Engine.GetFlag("export_clipboard", true));
+        var panel = new StackPanel { Spacing = 14 };
+        panel.Children.Add(new TextBlock
         {
-            if (c.LimitMb > 0 && c.LimitMb >= estimateMb) continue;
-            var label = new StackPanel { Spacing = 2 };
-            label.Children.Add(new TextBlock { Text = c.Label });
-            label.Children.Add(new TextBlock { Text = c.Detail, Style = (Style)Application.Current.Resources["CaptionStyle"] });
-            options.Items.Add(new RadioButton { Content = label, Tag = c });
-        }
-        options.SelectedIndex = 0;
-        var clip = new CheckBox { Content = "Copy it to the clipboard when done, to paste into Discord with Ctrl+V", IsChecked = Engine.GetFlag("export_clipboard", true) };
-        var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(options);
-        panel.Children.Add(clip);
+            Text = $"This clip as it is set up now: about {estimateMb:0} MB, {Clock(seconds)}",
+            Style = (Style)Application.Current.Resources["CaptionStyle"],
+        });
+        panel.Children.Add(cards);
+        panel.Children.Add(clipRow);
         panel.Children.Add(new TextBlock
         {
             Text = "Exports go to " + Exporter.ExportsDir + ". The cut and the tracks that are on are used; your clip itself is not changed.",
             Style = (Style)Application.Current.Resources["CaptionStyle"], TextWrapping = TextWrapping.Wrap,
         });
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot, Title = "Export", Content = panel,
-            PrimaryButtonText = "Export", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
-        };
+        var dialog = Dialogs.Create(XamlRoot, "Export clip", panel, "Export", width: 560);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        if ((options.SelectedItem as RadioButton)?.Tag is not Exporter.Choice choice) return;
-        Engine.SetFlag("export_clipboard", clip.IsChecked == true);
+        if (selected() is not Exporter.Choice choice) return;
+        Engine.SetFlag("export_clipboard", clipSwitch.IsOn);
 
         _exporting = true;
         ExportButton.IsEnabled = false;
@@ -560,15 +556,9 @@ public sealed partial class EditorPage : Page
     {
         if (_clipPath == null) return;
         string path = _clipPath;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "Delete this clip?",
-            Content = Path.GetFileName(path) + " will be moved to the Recycle Bin.",
-            PrimaryButtonText = "Delete",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
+        var dialog = Dialogs.Create(XamlRoot, "Delete this clip?",
+            Dialogs.Message("\uE74D", Path.GetFileName(path) + " will be moved to the Recycle Bin. You can get it back from there.", danger: true),
+            "Delete", danger: true);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
         Player.Source = null;
