@@ -63,7 +63,7 @@ Papyrus is for people **13 and older**. It has no accounts and doesn't send us a
 
 ## Changes
 
-This policy describes Papyrus version 0.17.0. If a new version changes what Papyrus records, stores or sends, we'll update this policy and the date at the top before that version is released.
+This policy describes Papyrus version 0.19.0. If a new version changes what Papyrus records, stores or sends, we'll update this policy and the date at the top before that version is released.
 
 ## Contact
 
