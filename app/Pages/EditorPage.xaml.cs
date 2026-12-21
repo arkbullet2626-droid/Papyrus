@@ -485,7 +485,7 @@ public sealed partial class EditorPage : Page
             }
 
             double mb = new FileInfo(dest).Length / 1048576.0;
-            bool onClipboard = clip.IsChecked == true && await Exporter.CopyToClipboardAsync(dest);
+            bool onClipboard = clipSwitch.IsOn && await Exporter.CopyToClipboardAsync(dest);
             string msg = $"Exported {Path.GetFileName(dest)} ({mb:0.0} MB).";
             if (choice.LimitMb > 0 && mb > choice.LimitMb) msg += $" It came out a little over {choice.LimitMb} MB; try the next smaller size.";
             if (onClipboard) msg += " It is on the clipboard: paste it into Discord with Ctrl+V.";
