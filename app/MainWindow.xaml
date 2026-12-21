@@ -12,17 +12,22 @@
         </Grid.RowDefinitions>
 
         <!-- Custom title bar -->
-        <Grid x:Name="AppTitleBar" Padding="16,0,0,0" ColumnSpacing="10">
+        <Grid x:Name="AppTitleBar" Padding="14,0,0,0" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Ellipse x:Name="StateDot" Width="12" Height="12" Fill="Gray" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="Papyrus" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" />
+            <Image Source="ms-appx:///Assets/papyrus-logo-64.png" Width="22" Height="22" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="Papyrus" VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold"
+                       FontFamily="{StaticResource PapyrusTitleFontFamily}" />
+            <Ellipse x:Name="StateDot" Grid.Column="2" Width="8" Height="8" Fill="Gray" VerticalAlignment="Center"
+                     ToolTipService.ToolTip="Recorder status" />
         </Grid>
 
         <NavigationView x:Name="Nav" Grid.Row="1"
+                        FontFamily="{StaticResource ContentControlThemeFontFamily}"
                         IsBackButtonVisible="Collapsed"
                         PaneDisplayMode="Left"
                         OpenPaneLength="200"

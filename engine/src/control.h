@@ -68,9 +68,9 @@ static NOTIFYICONDATAW g_nid;
 static int    g_dpi = 96;
 static int S(int v) { return MulDiv(v, g_dpi, 96); }
 
-// The tray icon: the Papyrus icon (resource 1 in the exe) with a small status dot in the corner:
-// red = recording, amber = waiting for a game, none = off. Falls back to a plain dot if the resource is missing.
-static HICON makeIcon(COLORREF dot, bool showDot = true) {
+// The tray icon: one of the Papyrus tray emblems (exe resources 2 white, 3 dark, 4 gold) with a small status
+// dot in the corner: red = recording, amber = waiting for a game, none = off. Falls back to a plain disc.
+static HICON makeIcon(int art_id, COLORREF dot, bool showDot = true) {
     const int n = 32;                                   // Windows scales it down for the tray
     BITMAPV5HEADER bi{};
     bi.bV5Size = sizeof bi; bi.bV5Width = n; bi.bV5Height = -n; bi.bV5Planes = 1; bi.bV5BitCount = 32;
@@ -82,7 +82,7 @@ static HICON makeIcon(COLORREF dot, bool showDot = true) {
     if (!color || !px) { ReleaseDC(nullptr, dc); return LoadIconW(nullptr, IDI_APPLICATION); }
     // the app icon's own pixels, alpha included
     bool haveArt = false;
-    if (HICON art = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, n, n, LR_DEFAULTCOLOR)) {
+    if (HICON art = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(art_id), IMAGE_ICON, n, n, LR_DEFAULTCOLOR)) {
         ICONINFO ai{};
         if (GetIconInfo(art, &ai)) {
             BITMAPINFO q{};
@@ -114,6 +114,22 @@ static HICON makeIcon(COLORREF dot, bool showDot = true) {
     HICON ico = CreateIconIndirect(&ii);
     DeleteObject(color); DeleteObject(mask);
     return ico ? ico : LoadIconW(nullptr, IDI_APPLICATION);
+}
+
+// White emblem on a dark taskbar, dark emblem on a light one; gold while recording.
+static int trayArtFor() {
+    DWORD v = 0, sz = sizeof v;
+    const bool light = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                                    L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS && v;
+    return light ? 3 : 2;
+}
+static void makeTrayIcons() {
+    HICON old[3] = { g_icoOn, g_icoOff, g_icoWait };
+    const int art = trayArtFor();
+    g_icoOn = makeIcon(4, RGB(230, 40, 40));
+    g_icoOff = makeIcon(art, 0, false);
+    g_icoWait = makeIcon(art, RGB(240, 170, 30));
+    for (HICON h : old) if (h) DestroyIcon(h);
 }
 
 static bool workerOn() { return g_worker != nullptr; }
@@ -502,6 +518,13 @@ static void trayMenu() {
 static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == g_msgTaskbar && g_msgTaskbar) { setTray(NIM_ADD); return 0; }      // Explorer restarted
     switch (msg) {
+    case WM_SETTINGCHANGE:                                                     // taskbar went light or dark
+        if (lp && !wcscmp((const wchar_t*)lp, L"ImmersiveColorSet")) {
+            makeTrayIcons();
+            g_trayState = -1;
+            setTray(NIM_MODIFY);
+        }
+        break;
     case WM_HOTKEY:
     case WM_CTL_SAVE:
         requestSave();
@@ -647,9 +670,7 @@ static int run(bool startHidden, const wchar_t* outDir, const wchar_t* dataDir, 
     g_dpi = (int)GetDpiForSystem();
     g_font = CreateFontW(-S(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     g_fontBig = CreateFontW(-S(22), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    g_icoOn = makeIcon(RGB(230, 40, 40));
-    g_icoOff = makeIcon(RGB(140, 140, 140), false);
-    g_icoWait = makeIcon(RGB(240, 170, 30));
+    makeTrayIcons();
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof wc;
@@ -658,8 +679,8 @@ static int run(bool startHidden, const wchar_t* outDir, const wchar_t* dataDir, 
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
     wc.lpszClassName = kWndClass;
-    wc.hIcon = g_icoOff;
-    wc.hIconSm = g_icoOff;
+    wc.hIcon = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
+    wc.hIconSm = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     RegisterClassExW(&wc);
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;

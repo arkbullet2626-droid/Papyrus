@@ -21,7 +21,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
 
-    <Version>0.17.0</Version>
+    <Version>0.18.0</Version>
     <Company>Opifex Studios</Company>
     <Product>Papyrus</Product>
     <Copyright>© 2026 Opifex Studios</Copyright>
@@ -32,6 +32,9 @@
   <ItemGroup>
     <!-- the window and taskbar icon, read at run time -->
     <Content Include="..\assets\papyrus.ico" Link="papyrus.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- fonts (the static copies are for the recorder's pop-up and the installer) and the title-bar logo -->
+    <Content Remove="Assets\**\*" />
+    <Content Include="Assets\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

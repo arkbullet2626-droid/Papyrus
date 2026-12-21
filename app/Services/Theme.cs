@@ -20,6 +20,7 @@ public static class Theme
     public static readonly Preset[] Presets =
     {
         new("Sage", "#7FB8A4"),
+        new("Gold", "#F2B544"),
         new("Sky", "#6AA8E8"),
         new("Sand", "#D9B26F"),
         new("Coral", "#E48A7B"),
@@ -99,6 +100,15 @@ public static class Theme
         r["SystemAccentColorDark1"] = Mix(Accent, Colors.Black, 0.20);
         r["SystemAccentColorDark2"] = Mix(Accent, Colors.Black, 0.40);
         r["SystemAccentColorDark3"] = Mix(Accent, Colors.Black, 0.55);
+        // Papyrus's own accent brushes: change the colour in place so everything using them follows
+        SetBrush(r, "PapyrusAccentBrush", Accent);
+        SetBrush(r, "PapyrusAccentSoftBrush", Color.FromArgb(0x26, Accent.R, Accent.G, Accent.B));
+    }
+
+    private static void SetBrush(ResourceDictionary r, string key, Color c)
+    {
+        if (r.TryGetValue(key, out object v) && v is SolidColorBrush b) b.Color = c;
+        else r[key] = new SolidColorBrush(c);
     }
 
     /// <summary>Applies mode and accent to the open window: switching the theme away and back makes every control

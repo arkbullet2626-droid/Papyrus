@@ -25,6 +25,34 @@
                     <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#18191C" />
                     <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#26282C" />
                     <SolidColorBrush x:Key="ContentDialogBackground" Color="#18191C" />
+                    <SolidColorBrush x:Key="PapyrusInsetBrush" Color="#141518" />
+                    <!-- controls: flat fills, one quiet border, no elevation gradient -->
+                    <SolidColorBrush x:Key="ButtonBackground" Color="#202125" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#27282D" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#1C1D20" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#2C2E33" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#383A40" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#2C2E33" />
+                    <SolidColorBrush x:Key="ComboBoxBackground" Color="#202125" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#27282D" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#1C1D20" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundFocused" Color="#202125" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="#202125" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#2C2E33" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#383A40" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#2C2E33" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushFocused" Color="#383A40" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#1C1D20" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#2C2E33" />
+                    <SolidColorBrush x:Key="TextControlBackground" Color="#202125" />
+                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#27282D" />
+                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#16171A" />
+                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="#2C2E33" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#383A40" />
+                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#1C1D20" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#1C1D20" />
+                    <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#2C2E33" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#2C2E33" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="PapyrusBgBrush" Color="#F5F5F3" />
@@ -40,17 +68,84 @@
                     <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#E2E2DF" />
                     <SolidColorBrush x:Key="ContentDialogBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="PapyrusInsetBrush" Color="#F7F7F5" />
+                    <SolidColorBrush x:Key="ButtonBackground" Color="#F1F1EE" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#EAEAE6" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#E4E4E0" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#DEDEDA" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#D2D2CD" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#DEDEDA" />
+                    <SolidColorBrush x:Key="ComboBoxBackground" Color="#F1F1EE" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#EAEAE6" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#E4E4E0" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundFocused" Color="#F1F1EE" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="#F1F1EE" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#DEDEDA" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#D2D2CD" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#DEDEDA" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushFocused" Color="#D2D2CD" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#E2E2DF" />
+                    <SolidColorBrush x:Key="TextControlBackground" Color="#F1F1EE" />
+                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#EAEAE6" />
+                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="#DEDEDA" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#D2D2CD" />
+                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#E2E2DF" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#E2E2DF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+
+            <!-- Fonts: Inter for everything, Outfit for titles (both bundled, SIL Open Font License).
+                 Segoe UI is the fallback if a font file can't be read. -->
+            <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/Inter.ttf#Inter, Segoe UI Variable Text, Segoe UI</FontFamily>
+            <FontFamily x:Key="PapyrusTitleFontFamily">ms-appx:///Assets/Fonts/Outfit.ttf#Outfit, Segoe UI Variable Display, Segoe UI</FontFamily>
+            <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
+            <CornerRadius x:Key="OverlayCornerRadius">10</CornerRadius>
+
+            <!-- accent shades kept in step with the chosen accent by Services/Theme.cs -->
+            <SolidColorBrush x:Key="PapyrusAccentBrush" Color="#7FB8A4" />
+            <SolidColorBrush x:Key="PapyrusAccentSoftBrush" Color="#267FB8A4" />
 
             <Style x:Key="CardBorderStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource PapyrusSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource PapyrusBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="12" />
                 <Setter Property="Padding" Value="20" />
             </Style>
+            <!-- a small rounded panel inside a card (the recorder's settings) -->
+            <Style x:Key="TileBorderStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource PapyrusInsetBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource PapyrusBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Padding" Value="12" />
+            </Style>
+            <!-- the tinted square behind a setting's icon -->
+            <Style x:Key="IconChipStyle" TargetType="Border">
+                <Setter Property="Width" Value="28" />
+                <Setter Property="Height" Value="28" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Background" Value="{ThemeResource PapyrusAccentSoftBrush}" />
+            </Style>
+            <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource PapyrusTitleFontFamily}" />
+                <Setter Property="FontSize" Value="17" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <Style x:Key="TileLabelStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="Medium" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
             <Style x:Key="PageTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource PapyrusTitleFontFamily}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontSize" Value="30" />
                 <Setter Property="Margin" Value="0,0,0,4" />
             </Style>
             <Style x:Key="CaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">

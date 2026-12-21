@@ -62,3 +62,5 @@ Papyrus is released under the [MIT License](LICENSE). Copyright (c) 2026 Opifex 
 ## Third-party
 
 `third_party/nv-codec-headers/nvEncodeAPI.h` comes from [FFmpeg/nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) under the MIT licence.
+
+The fonts [Inter](https://github.com/rsms/inter) and [Outfit](https://github.com/Outfitio/Outfit-Fonts) are used under the SIL Open Font License 1.1; the licence texts are in `app/Assets/Fonts` and are installed next to the fonts. The files in `app/Assets/Fonts/static` are fixed-weight copies made from the originals for the installer and the clip pop-up.

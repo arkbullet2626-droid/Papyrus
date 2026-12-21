@@ -85,13 +85,17 @@ public sealed partial class RecorderPanel : UserControl
                        : "Waiting for a fullscreen game";
         StatusText.Text = s.Status;
         SaveNowButton.IsEnabled = s.Running && s.State == 2;
+        StateDot.Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+            !s.Running || !s.Armed ? Windows.UI.Color.FromArgb(255, 0x8A, 0x8D, 0x93)     // off: grey
+            : s.State == 2 ? Windows.UI.Color.FromArgb(255, 0xE6, 0x48, 0x48)           // recording: red
+            : Windows.UI.Color.FromArgb(255, 0xF0, 0xAA, 0x1E));                        // waiting: amber
     }
 
     private void ShowArmed(bool armed)
     {
         _armed = armed;
         StartText.Text = armed ? "Stop clipping" : "Start clipping";
-        StartIcon.Glyph = armed ? "" : "";         // stop / play
+        StartIcon.Glyph = armed ? "\uE71A" : "\uE7C8";   // stop square / record dot
         if (armed) StartButton.ClearValue(StyleProperty);
         else if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object style) && style is Style accent) StartButton.Style = accent;
     }

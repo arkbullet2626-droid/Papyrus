@@ -11,7 +11,7 @@
             <!-- Appearance -->
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Appearance" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock Text="Appearance" Style="{StaticResource SectionTitleStyle}" />
                     <ComboBox x:Name="ThemeBox" Header="Theme" Width="340" SelectionChanged="ThemeBox_SelectionChanged">
                         <ComboBoxItem Content="Match Windows" Tag="0" />
                         <ComboBoxItem Content="Dark" Tag="1" />
@@ -27,7 +27,7 @@
             <!-- Clipping -->
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Clipping" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock Text="Clipping" Style="{StaticResource SectionTitleStyle}" />
                     <TextBlock Style="{StaticResource CaptionStyle}"
                                Text="Start and stop clipping, the save hotkey, clip length, quality and frame rate are on the Clips page." />
                     <ToggleSwitch x:Name="AlwaysOnSwitch" Header="Always on: start Papyrus when Windows starts and start clipping"
@@ -60,7 +60,7 @@
             <!-- Where the replay buffer is kept -->
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="10">
-                    <TextBlock Text="Replay buffer storage" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock Text="Replay buffer storage" Style="{StaticResource SectionTitleStyle}" />
                     <ComboBox x:Name="BufferBox" Header="Keep the replay buffer in" Width="340" SelectionChanged="BufferBox_SelectionChanged">
                         <ComboBoxItem Content="Automatic (recommended)" Tag="0" />
                         <ComboBoxItem Content="Memory (RAM)" Tag="1" />
@@ -83,7 +83,7 @@
             <!-- Sound -->
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="10">
-                    <TextBlock Text="Sound" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock Text="Sound" Style="{StaticResource SectionTitleStyle}" />
                     <TextBlock TextWrapping="Wrap" Text="The game, Spotify and Discord each get their own sound track. No other app is recorded." />
                     <ToggleSwitch x:Name="MicSwitch" Header="Record my microphone too, as a separate track" Toggled="Setting_Toggled" />
                 </StackPanel>
@@ -92,7 +92,7 @@
             <!-- Where clips go -->
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="10">
-                    <TextBlock Text="Clips location" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock Text="Clips location" Style="{StaticResource SectionTitleStyle}" />
                     <TextBlock x:Name="ClipsLocationText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                     <Button Content="Open clips folder" Click="OpenFolder_Click" />
                 </StackPanel>
@@ -101,7 +101,7 @@
             <!-- Privacy -->
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="8">
-                    <TextBlock Text="Privacy" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock Text="Privacy" Style="{StaticResource SectionTitleStyle}" />
                     <TextBlock TextWrapping="Wrap"
                                Text="Papyrus works entirely on this PC. It makes no internet connections, has no accounts, collects nothing and sends nothing anywhere. Your clips, settings and logs stay on this PC until you delete them or share them yourself. Papyrus never hooks into or injects into games." />
                     <TextBlock Style="{StaticResource CaptionStyle}" Text="Papyrus is for ages 13 and up." />

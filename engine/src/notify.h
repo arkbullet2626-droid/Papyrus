@@ -22,6 +22,29 @@ static COLORREF kBg = RGB(0x18, 0x19, 0x1C), kBorder = RGB(0x2C, 0x2E, 0x33), kT
                 kSub = RGB(0x9B, 0x9E, 0xA4), kAmber = RGB(0x7F, 0xB8, 0xA4);
 static const COLORREF kOrange = RGB(0xE5, 0x6B, 0x5D);   // a problem
 
+// Papyrus's fonts (Outfit for the title, Inter for the detail), loaded privately from the app's folder
+// (<install>\app\Assets\Fonts\static). Falls back to Segoe UI if they are missing.
+static const wchar_t* s_titleFace = L"Segoe UI";
+static const wchar_t* s_bodyFace = L"Segoe UI";
+static void loadFonts() {
+    static bool tried = false;
+    if (tried) return;
+    tried = true;
+    wchar_t dir[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, dir, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    wchar_t* slash = wcsrchr(dir, L'\\');
+    if (!slash) return;
+    *slash = 0;
+    auto add = [&](const wchar_t* file) {
+        wchar_t path[MAX_PATH];
+        swprintf(path, MAX_PATH, L"%ls\\app\\Assets\\Fonts\\static\\%ls", dir, file);
+        return AddFontResourceExW(path, FR_PRIVATE, nullptr) > 0;
+    };
+    if (add(L"Outfit-SemiBold.ttf")) s_titleFace = L"Outfit SemiBold";
+    if (add(L"Inter-Regular.ttf")) s_bodyFace = L"Inter";
+}
+
 // Reads the app's look from settings.ini: theme (0 match Windows, 1 dark, 2 light) and accent "#RRGGBB".
 static void loadTheme(const wchar_t* ini) {
     int mode = ini && ini[0] ? (int)GetPrivateProfileIntW(L"papyrus", L"theme", 0, ini) : 0;
@@ -66,8 +89,9 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         DeleteObject(dot);
 
         SetBkMode(dc, TRANSPARENT);
-        HFONT f1 = CreateFontW(-px(15), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-        HFONT f2 = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        loadFonts();
+        HFONT f1 = CreateFontW(-px(15), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, s_titleFace);
+        HFONT f2 = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, s_bodyFace);
         HGDIOBJ oldFont = SelectObject(dc, f1);
         SetTextColor(dc, kText);
         RECT t = { px(36), px(12), rc.right - px(14), px(34) };

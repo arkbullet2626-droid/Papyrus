@@ -72,7 +72,7 @@
                 <Border Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <Grid>
-                            <TextBlock Text="Clip" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            <TextBlock Text="Clip" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
                             <TextBlock x:Name="LengthLabel" Text="" HorizontalAlignment="Right" VerticalAlignment="Center" />
                         </Grid>
                         <Grid x:Name="VideoBarHost" />
@@ -88,7 +88,7 @@
                 <!-- Sound tracks -->
                 <Border Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
-                        <TextBlock Text="Sound tracks" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Text="Sound tracks" Style="{StaticResource SectionTitleStyle}" />
                         <TextBlock x:Name="NoTracksLabel" Text="This clip has no sound." Style="{StaticResource CaptionStyle}" />
                         <StackPanel x:Name="TracksPanel" Spacing="16" />
                         <CheckBox x:Name="MixBox" Checked="MixBox_Changed" Unchecked="MixBox_Changed"

@@ -9,6 +9,9 @@ mkdir -p dist
 V4="$(echo "$VER" | tr '.' ',' ),0"
 cat > dist/papyrus-engine.rc <<RC
 1 ICON "../assets/papyrus.ico"
+2 ICON "../assets/tray-white.ico"
+3 ICON "../assets/tray-dark.ico"
+4 ICON "../assets/tray-gold.ico"
 1 VERSIONINFO
 FILEVERSION $V4
 PRODUCTVERSION $V4

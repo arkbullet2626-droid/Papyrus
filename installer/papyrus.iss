@@ -19,7 +19,23 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.18362
+; The look: Papyrus's graphite (or paper-white, following Windows), the logo on the first and last page and in
+; the corner of every other page, and Papyrus's fonts. Older Inno Setup versions fall back to the plain modern style.
+#if VER >= EncodeVer(6,7,0)
+WizardStyle=modern dynamic includetitlebar hidebevels
+WizardBackColor=#F5F5F3
+WizardBackColorDynamicDark=#111214
+#else
 WizardStyle=modern
+#endif
+#if VER >= EncodeVer(6,5,2)
+WizardImageFile=art\panel-164.png,art\panel-205.png,art\panel-246.png,art\panel-328.png,art\panel-410.png
+WizardSmallImageFile=art\small-55.png,art\small-69.png,art\small-83.png,art\small-110.png,art\small-138.png
+#endif
+; Fewer, cleaner pages: welcome, where to install (first install only), shortcut, installing, done.
+DisableWelcomePage=no
+DisableDirPage=auto
+DisableReadyPage=yes
 Compression=lzma2
 SolidCompression=yes
 OutputDir=..\dist
@@ -29,10 +45,24 @@ UninstallDisplayIcon={app}\papyrus-engine.exe
 SetupIconFile=..\assets\papyrus.ico
 CloseApplications=yes
 AppMutex=PapyrusControllerMutex,PapyrusAppMutex
-InfoBeforeFile=welcome.txt
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[LangOptions]
+; Papyrus's fonts, loaded for the installer only (see InitializeSetup). Windows falls back if they can't load.
+DialogFontName=Inter
+DialogFontSize=9
+WelcomeFontName=Outfit SemiBold
+WelcomeFontSize=15
+
+[Messages]
+WelcomeLabel1=Welcome to Papyrus
+WelcomeLabel2=Instant replay for your games. While clipping is on, Papyrus keeps the last moments of your game, and one hotkey saves them as a clip.%n%nIt works with NVIDIA, AMD and Intel graphics, makes no network connections and collects nothing. Papyrus is for ages 13 and up.%n%nIf an older Papyrus is running, setup closes it for you.
+FinishedHeadingLabel=Papyrus is ready
+FinishedLabelNoIcons=Papyrus is installed.%n%nOpen it, then click Start clipping on the Clips page. Closing the window keeps Papyrus in the tray near the clock; right-click its icon to exit.
+FinishedLabel=Papyrus is installed.%n%nOpen it, then click Start clipping on the Clips page. Closing the window keeps Papyrus in the tray near the clock; right-click its icon to exit.
+ClickFinish=
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
@@ -43,6 +73,10 @@ Source: "..\dist\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdi
 Source: "..\README.md"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\PRIVACY.md"; DestDir: "{app}"; DestName: "PRIVACY.txt"; Flags: ignoreversion
+; the fonts again, unpacked only while setup runs so its own pages can use them
+Source: "..\app\Assets\Fonts\static\Inter-Regular.ttf"; Flags: dontcopy
+Source: "..\app\Assets\Fonts\static\Inter-SemiBold.ttf"; Flags: dontcopy
+Source: "..\app\Assets\Fonts\static\Outfit-SemiBold.ttf"; Flags: dontcopy
 Source: "..\third_party\nv-codec-headers\LICENSE.txt"; DestDir: "{app}"; DestName: "THIRD-PARTY-LICENSES.txt"; Flags: ignoreversion
 
 [Icons]
@@ -69,6 +103,41 @@ Type: files; Name: "{group}\Papyrus 4K benchmark.lnk"
 Filename: "{app}\app\Papyrus.exe"; Description: "Open Papyrus now"; Flags: postinstall nowait skipifsilent
 
 [Code]
+const
+  FR_PRIVATE = $10;
+
+function AddFontResourceEx(FileName: String; Flags: Cardinal; Reserved: Cardinal): Integer;
+  external 'AddFontResourceExW@gdi32.dll stdcall';
+
+// Papyrus's fonts, visible to this setup process only (nothing is installed into Windows\Fonts).
+procedure LoadFonts(const Dir: String);
+begin
+  AddFontResourceEx(Dir + 'Inter-Regular.ttf', FR_PRIVATE, 0);
+  AddFontResourceEx(Dir + 'Inter-SemiBold.ttf', FR_PRIVATE, 0);
+  AddFontResourceEx(Dir + 'Outfit-SemiBold.ttf', FR_PRIVATE, 0);
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  try
+    ExtractTemporaryFile('Inter-Regular.ttf');
+    ExtractTemporaryFile('Inter-SemiBold.ttf');
+    ExtractTemporaryFile('Outfit-SemiBold.ttf');
+    LoadFonts(ExpandConstant('{tmp}\'));
+  except
+  end;
+  Result := True;
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  try
+    LoadFonts(ExpandConstant('{app}\app\Assets\Fonts\static\'));
+  except
+  end;
+  Result := True;
+end;
+
 // Uninstalling asks whether to delete Papyrus's settings and logs too (never your clips in Videos\Papyrus).
 // Silent uninstalls keep them, in case of a reinstall.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
