@@ -111,6 +111,27 @@ public sealed partial class RecorderPanel : UserControl
 
     private void SaveNow_Click(object sender, RoutedEventArgs e) => Engine.SaveClipNow();
 
+    // --- Tile layout: 5 across on a wide window, 3 + 2 on a medium one, 2 + 2 + 1 on a narrow one --------------------
+    private int _tileCols;
+    private void TilesGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double w = e.NewSize.Width;
+        int cols = w >= 900 ? 5 : w >= 540 ? 3 : 2;
+        if (cols == _tileCols) return;
+        _tileCols = cols;
+        TilesGrid.ColumnDefinitions.Clear();
+        TilesGrid.RowDefinitions.Clear();
+        for (int c = 0; c < cols; c++) TilesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        int rows = (5 + cols - 1) / cols;
+        for (int r = 0; r < rows; r++) TilesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        FrameworkElement[] tiles = { TileMode, TileHotkey, TileLength, TileQuality, TileFps };
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            Grid.SetRow(tiles[i], i / cols);
+            Grid.SetColumn(tiles[i], i % cols);
+        }
+    }
+
     // --- Hotkey picker -----------------------------------------------------------------------------------------------
     private void HotkeyButton_Click(object sender, RoutedEventArgs e)
     {

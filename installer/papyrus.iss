@@ -25,6 +25,9 @@ MinVersion=10.0.18362
 WizardStyle=modern dynamic includetitlebar hidebevels
 WizardBackColor=#F5F5F3
 WizardBackColorDynamicDark=#111214
+; without these, dark mode swaps in Inno Setup's own pictures
+WizardImageFileDynamicDark=art\panel-164.png,art\panel-205.png,art\panel-246.png,art\panel-328.png,art\panel-410.png
+WizardSmallImageFileDynamicDark=art\small-55.png,art\small-69.png,art\small-83.png,art\small-110.png,art\small-138.png
 #else
 WizardStyle=modern
 #endif
