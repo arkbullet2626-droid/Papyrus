@@ -60,6 +60,7 @@ WelcomeFontName=Outfit SemiBold
 WelcomeFontSize=15
 
 [Messages]
+ClickNext=
 WelcomeLabel1=Welcome to Papyrus
 WelcomeLabel2=Instant replay for your games. While clipping is on, Papyrus keeps the last moments of your game, and one hotkey saves them as a clip.%n%nIt works with NVIDIA, AMD and Intel graphics, makes no network connections and collects nothing. Papyrus is for ages 13 and up.%n%nIf an older Papyrus is running, setup closes it for you.
 FinishedHeadingLabel=Papyrus is ready
@@ -130,6 +131,39 @@ begin
   except
   end;
   Result := True;
+end;
+
+// Bigger, friendlier buttons: taller, wider, larger text, the main one in bold, with more room around them.
+procedure StyleButton(B: TNewButton; Bold: Boolean);
+begin
+  B.Font.Size := 10;
+  if Bold then B.Font.Style := [fsBold];
+  B.Height := ScaleY(36);
+  B.Width := ScaleX(118);
+end;
+
+procedure InitializeWizard();
+var
+  Extra, Gap, Top: Integer;
+begin
+  Extra := ScaleY(18);
+  // grow the window at the bottom only, so the pages keep their size and the buttons get the new space
+  WizardForm.ClientHeight := WizardForm.ClientHeight + Extra;
+  WizardForm.OuterNotebook.Height := WizardForm.OuterNotebook.Height - Extra;
+  WizardForm.Bevel.Top := WizardForm.Bevel.Top - Extra;
+
+  StyleButton(WizardForm.BackButton, False);
+  StyleButton(WizardForm.NextButton, True);
+  StyleButton(WizardForm.CancelButton, False);
+
+  Gap := ScaleX(10);
+  Top := WizardForm.ClientHeight - WizardForm.NextButton.Height - ScaleY(16);
+  WizardForm.CancelButton.Top := Top;
+  WizardForm.NextButton.Top := Top;
+  WizardForm.BackButton.Top := Top;
+  WizardForm.CancelButton.Left := WizardForm.ClientWidth - ScaleX(20) - WizardForm.CancelButton.Width;
+  WizardForm.NextButton.Left := WizardForm.CancelButton.Left - Gap - WizardForm.NextButton.Width;
+  WizardForm.BackButton.Left := WizardForm.NextButton.Left - Gap - WizardForm.BackButton.Width;
 end;
 
 function InitializeUninstall(): Boolean;
