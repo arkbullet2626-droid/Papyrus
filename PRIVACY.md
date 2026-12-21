@@ -37,7 +37,7 @@ Opifex Studios can't see any of these.
 ## What Papyrus changes on your PC
 
 - **Always on** (off by default): adds an entry named "Papyrus" to your Windows startup list, so Papyrus starts when you sign in and starts clipping. Turning it off removes the entry.
-- **Your clips:** Papyrus only renames or deletes clips when you tell it to. Deleting moves them to the Recycle Bin.
+- **Your clips:** Papyrus only renames, moves or deletes clips when you tell it to. Deleting moves them to the Recycle Bin.
 
 ## What goes online
 
