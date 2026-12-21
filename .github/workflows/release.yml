@@ -90,6 +90,13 @@ jobs:
             Start-Sleep 2
           }
           Get-ChildItem shots
+          # also into the log in chunks (artifact storage isn't reachable from every review machine)
+          foreach ($f in Get-ChildItem shots\*.png) {
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+            for ($i = 0; $i -lt $b64.Length; $i += 6000) {
+              "SHOT|$($f.BaseName)|$($b64.Substring($i, [Math]::Min(6000, $b64.Length - $i)))"
+            }
+          }
 
       - uses: actions/upload-artifact@v5
         if: github.ref != 'refs/heads/main'
