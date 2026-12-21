@@ -311,6 +311,11 @@ begin
   WizardForm.Bevel.Visible := False;
   PagesHeight := WizardForm.OuterNotebook.Height;
 
+  // page titles in the title font
+  WizardForm.PageNameLabel.Font.Name := 'Fredoka SemiBold';
+  WizardForm.PageNameLabel.Font.Style := [];
+  WizardForm.PageNameLabel.Font.Size := 12;
+
   BackPill := MakePicture(WizardForm, 'back', 'Back', @BackClick);
   NextPill := MakePicture(WizardForm, 'next', 'Next', @NextClick);
   CancelPill := MakePicture(WizardForm, 'cancel', 'Cancel', @CancelClick);
