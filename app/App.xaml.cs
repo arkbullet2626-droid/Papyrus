@@ -32,7 +32,7 @@ public partial class App : Application
 
         Engine.MigrateDataDir();        // settings moved to %LOCALAPPDATA%\Opifex\Papyrus in 0.17
         Theme.Load();                   // light / dark and the accent colour, before any control is built
-        Fonts.Load();                   // Inter and Outfit, bundled with the app
+        Fonts.Load();                   // Nunito and Fredoka, bundled with the app
         Engine.EnsureController();      // the small tray program that owns the recorder
         Window = new MainWindow();
         Window.Activate();

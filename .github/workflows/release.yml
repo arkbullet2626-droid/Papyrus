@@ -82,8 +82,18 @@ jobs:
             Start-Sleep 8; Shot "setup-welcome-$mode"
             [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 3; Shot "setup-page2-$mode"
             [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 3; Shot "setup-page3-$mode"
+            # Space flips the shortcut switch (on in light mode; on, then off again in dark mode)
+            [System.Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 1; Shot "setup-switch-$mode"
+            if ($mode -eq 'dark') { [System.Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 1 }
+            Remove-Item "$env:USERPROFILE\Desktop\Papyrus.lnk" -ErrorAction SilentlyContinue
             [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 40; Shot "setup-finish-$mode"
+            "CHECK $mode shortcut on desktop: $(Test-Path "$env:USERPROFILE\Desktop\Papyrus.lnk")"
+            # press the rounded Finish button itself: Papyrus should open
+            [System.Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 8
+            "CHECK $mode opened after Finish: $([bool](Get-Process Papyrus -ErrorAction SilentlyContinue)); setup closed: $(-not (Get-Process Papyrus-Setup* -ErrorAction SilentlyContinue))"
+            Get-Process Papyrus, papyrus-engine -ErrorAction SilentlyContinue | Stop-Process -Force
             Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -Recurse -ErrorAction SilentlyContinue
+            Remove-Item "$env:LOCALAPPDATA\Programs\Papyrus" -Recurse -Force -ErrorAction SilentlyContinue
             Get-Process Papyrus-Setup* -ErrorAction SilentlyContinue | Stop-Process -Force
             Get-Process | Where-Object { $_.Path -like "$env:TEMP*is-*" } | Stop-Process -Force -ErrorAction SilentlyContinue
             $a = Start-Process dist\app\Papyrus.exe -PassThru

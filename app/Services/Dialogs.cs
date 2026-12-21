@@ -67,7 +67,7 @@ public static class Dialogs
         s.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 42.0));
         s.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(18, 10, 18, 11)));
         s.Setters.Add(new Setter(Control.FontSizeProperty, 14.0));
-        s.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(10)));
+        s.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(21)));
         s.Setters.Add(new Setter(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch));
         return s;
     }
@@ -140,7 +140,7 @@ public static class Dialogs
 
             var card = new Border
             {
-                Child = grid, Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(12),
+                Child = grid, Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(18),
                 BorderThickness = new Thickness(1.5),
             };
             AutomationPropertiesHelper(card, o.Title);
@@ -173,7 +173,7 @@ public static class Dialogs
         grid.Children.Add(sw);
         var row = new Border
         {
-            Child = grid, Padding = new Thickness(14, 10, 10, 10), CornerRadius = new CornerRadius(12),
+            Child = grid, Padding = new Thickness(14, 10, 10, 10), CornerRadius = new CornerRadius(18),
             Background = (Brush)Res("PapyrusInsetBrush"), BorderBrush = (Brush)Res("PapyrusBorderBrush"), BorderThickness = new Thickness(1),
         };
         return (row, sw);

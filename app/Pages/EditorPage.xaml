@@ -30,7 +30,7 @@
                     <TextBlock x:Name="ExportProgressText" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" />
                 </StackPanel>
                 <ProgressRing x:Name="Busy" IsActive="False" Width="24" Height="24" />
-                <Button x:Name="ExportButton" Click="Export_Click" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" Padding="18,8,18,9" CornerRadius="8"
+                <Button x:Name="ExportButton" Click="Export_Click" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" Padding="18,8,18,9" CornerRadius="18"
                         ToolTipService.ToolTip="Make a copy to share: the original, or made smaller for Discord">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE72D;" FontSize="14" />

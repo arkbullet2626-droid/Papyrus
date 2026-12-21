@@ -20,21 +20,18 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.18362
 ; The look: Papyrus's graphite (or paper-white, following Windows), the logo on the first and last page and in
-; the corner of every other page, and Papyrus's fonts. Older Inno Setup versions fall back to the plain modern style.
-#if VER >= EncodeVer(6,7,0)
+; the corner of every other page, and Papyrus's fonts. 
+#if VER < EncodeVer(6,7,0)
+  #error Papyrus needs Inno Setup 6.7 or newer
+#endif
 WizardStyle=modern dynamic includetitlebar hidebevels
 WizardBackColor=#F5F5F3
 WizardBackColorDynamicDark=#111214
 ; without these, dark mode swaps in Inno Setup's own pictures
 WizardImageFileDynamicDark=art\panel-164.png,art\panel-205.png,art\panel-246.png,art\panel-328.png,art\panel-410.png
 WizardSmallImageFileDynamicDark=art\small-dark-55.png,art\small-dark-69.png,art\small-dark-83.png,art\small-dark-110.png,art\small-dark-138.png
-#else
-WizardStyle=modern
-#endif
-#if VER >= EncodeVer(6,5,2)
 WizardImageFile=art\panel-164.png,art\panel-205.png,art\panel-246.png,art\panel-328.png,art\panel-410.png
 WizardSmallImageFile=art\small-light-55.png,art\small-light-69.png,art\small-light-83.png,art\small-light-110.png,art\small-light-138.png
-#endif
 ; Fewer, cleaner pages: welcome, where to install (first install only), shortcut, installing, done.
 DisableWelcomePage=no
 DisableDirPage=auto
@@ -54,10 +51,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [LangOptions]
 ; Papyrus's fonts, loaded for the installer only (see InitializeSetup). Windows falls back if they can't load.
-DialogFontName=Inter
-DialogFontSize=9
-WelcomeFontName=Outfit SemiBold
-WelcomeFontSize=15
+DialogFontName=Nunito
+DialogFontSize=10
+WelcomeFontName=Fredoka SemiBold
+WelcomeFontSize=17
 
 [Messages]
 ClickNext=
@@ -67,20 +64,23 @@ FinishedHeadingLabel=Papyrus is ready
 FinishedLabelNoIcons=Papyrus is installed.%n%nOpen it, then click Start clipping on the Clips page. Closing the window keeps Papyrus in the tray near the clock; right-click its icon to exit.
 FinishedLabel=Papyrus is installed.%n%nOpen it, then click Start clipping on the Clips page. Closing the window keeps Papyrus in the tray near the clock; right-click its icon to exit.
 ClickFinish=
+WizardSelectTasks=Desktop shortcut
+SelectTasksDesc=Do you want Papyrus on your desktop?
+SelectTasksLabel2=Click the card to switch it on or off. Papyrus is always in the Start menu too.
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
+; Setup's own fonts and pictures, unpacked only while it runs. They come first in the package, so the wizard opens
+; without having to unpack the whole app to reach them.
+Source: "..\app\Assets\Fonts\static\*.ttf"; Flags: dontcopy
+Source: "art\ui\*.png"; Flags: dontcopy
 Source: "..\dist\papyrus-engine.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\PRIVACY.md"; DestDir: "{app}"; DestName: "PRIVACY.txt"; Flags: ignoreversion
-; the fonts again, unpacked only while setup runs so its own pages can use them
-Source: "..\app\Assets\Fonts\static\Inter-Regular.ttf"; Flags: dontcopy
-Source: "..\app\Assets\Fonts\static\Inter-SemiBold.ttf"; Flags: dontcopy
-Source: "..\app\Assets\Fonts\static\Outfit-SemiBold.ttf"; Flags: dontcopy
 Source: "..\third_party\nv-codec-headers\LICENSE.txt"; DestDir: "{app}"; DestName: "THIRD-PARTY-LICENSES.txt"; Flags: ignoreversion
 
 [Icons]
@@ -116,87 +116,230 @@ function AddFontResourceEx(FileName: String; Flags: Cardinal; Reserved: Cardinal
 // Papyrus's fonts, visible to this setup process only (nothing is installed into Windows\Fonts).
 procedure LoadFonts(const Dir: String);
 begin
-  AddFontResourceEx(Dir + 'Inter-Regular.ttf', FR_PRIVATE, 0);
-  AddFontResourceEx(Dir + 'Inter-SemiBold.ttf', FR_PRIVATE, 0);
-  AddFontResourceEx(Dir + 'Outfit-SemiBold.ttf', FR_PRIVATE, 0);
+  AddFontResourceEx(Dir + 'Nunito-Regular.ttf', FR_PRIVATE, 0);
+  AddFontResourceEx(Dir + 'Nunito-Bold.ttf', FR_PRIVATE, 0);
+  AddFontResourceEx(Dir + 'Fredoka-SemiBold.ttf', FR_PRIVATE, 0);
 end;
 
 function InitializeSetup(): Boolean;
 begin
   try
-    ExtractTemporaryFile('Inter-Regular.ttf');
-    ExtractTemporaryFile('Inter-SemiBold.ttf');
-    ExtractTemporaryFile('Outfit-SemiBold.ttf');
+    ExtractTemporaryFile('Nunito-Regular.ttf');
+    ExtractTemporaryFile('Nunito-Bold.ttf');
+    ExtractTemporaryFile('Fredoka-SemiBold.ttf');
     LoadFonts(ExpandConstant('{tmp}\'));
   except
   end;
   Result := True;
 end;
 
-// Bigger, friendlier buttons: taller, wider, larger text, the main one in bold, with more room around them.
-procedure StyleButton(B: TNewButton; Bold: Boolean);
-begin
-  B.Font.Size := 10;
-  if Bold then B.Font.Style := [fsBold];
-  B.Height := ScaleY(36);
-  B.Width := ScaleX(118);
-end;
+// ---------------------------------------------------------------------------------------------------------------
+// Rounded buttons and switch cards. Windows can only draw its own square buttons, so these are pictures (drawn by
+// installer/art/make_art.py) on real, focusable button controls. The wizard's own buttons are parked outside the
+// window and still do the work, so Enter, Esc and the Alt shortcuts behave as always.
+// ---------------------------------------------------------------------------------------------------------------
+const
+  Parked = -20000;
 
 var
-  PagesHeight: Integer;   // height of the page area above the buttons
+  UiPrefix: String;        // e.g. "dark-150-": the theme and the picture size closest to this screen's scaling
+  PagesHeight: Integer;    // height of the page area above the buttons
+  BackPill, NextPill, CancelPill, BrowsePill, DesktopCard, LaunchCard: TBitmapButton;
 
-// First and last page: the page area covers the whole window so the side panel reaches the bottom, with the
-// buttons on top of it. Every other page stops above the buttons.
-procedure CurPageChanged(CurPageID: Integer);
+procedure SetPicture(B: TBitmapButton; const Name: String);
 begin
+  B.PngImage.LoadFromFile(ExpandConstant('{tmp}\') + UiPrefix + Name + '.png');
+end;
+
+function MakePicture(AParent: TWinControl; const Name, ACaption: String; Click: TNotifyEvent): TBitmapButton;
+begin
+  Result := TBitmapButton.Create(WizardForm);
+  Result.Parent := AParent;
+  Result.AutoSize := True;
+  Result.Caption := ACaption;               // read out by screen readers
+  Result.Cursor := crHand;
+  Result.OnClick := Click;
+  SetPicture(Result, Name);
+end;
+
+procedure Press(B: TNewButton);
+begin
+  if B.Visible and B.Enabled then B.OnClick(B);
+end;
+procedure BackClick(Sender: TObject);
+begin
+  Press(WizardForm.BackButton);
+end;
+procedure NextClick(Sender: TObject);
+begin
+  Press(WizardForm.NextButton);
+end;
+procedure CancelClick(Sender: TObject);
+begin
+  Press(WizardForm.CancelButton);
+end;
+procedure BrowseClick(Sender: TObject);
+begin
+  Press(WizardForm.DirBrowseButton);
+end;
+
+procedure ShowCard(B: TBitmapButton; const Name, ACaption: String; IsOn: Boolean);
+begin
+  if IsOn then
+  begin
+    SetPicture(B, Name + '-on');
+    B.Caption := ACaption + ', on';
+  end
+  else
+  begin
+    SetPicture(B, Name + '-off');
+    B.Caption := ACaption + ', off';
+  end;
+end;
+procedure ShowDesktopCard;
+begin
+  ShowCard(DesktopCard, 'desktop', 'Create a desktop shortcut', WizardIsTaskSelected('desktopicon'));
+end;
+procedure DesktopClick(Sender: TObject);
+begin
+  if WizardIsTaskSelected('desktopicon') then WizardSelectTasks('!desktopicon')
+  else WizardSelectTasks('desktopicon');
+  ShowDesktopCard;
+end;
+procedure ShowLaunchCard;
+begin
+  ShowCard(LaunchCard, 'launch', 'Open Papyrus now', WizardForm.RunList.Checked[0]);
+end;
+procedure LaunchClick(Sender: TObject);
+begin
+  WizardForm.RunList.Checked[0] := not WizardForm.RunList.Checked[0];
+  ShowLaunchCard;
+end;
+
+procedure PlaceButtons;
+var
+  Right, Gap: Integer;
+begin
+  Gap := ScaleX(6);
+  Right := WizardForm.ClientWidth - ScaleX(16);
+  CancelPill.Left := Right - CancelPill.Width;
+  if CancelPill.Visible then Right := CancelPill.Left - Gap;     // the last page has no Cancel: Finish takes its place
+  NextPill.Left := Right - NextPill.Width;
+  BackPill.Left := NextPill.Left - Gap - BackPill.Width;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  WasNext: Boolean;
+begin
+  // First and last page: the page area covers the whole window so the side panel reaches the bottom, with the
+  // buttons on top of it. Every other page stops above the buttons.
   if (CurPageID = wpWelcome) or (CurPageID = wpFinished) then
   begin
     WizardForm.OuterNotebook.Height := WizardForm.ClientHeight - WizardForm.OuterNotebook.Top;
     WizardForm.WizardBitmapImage.Height := WizardForm.OuterNotebook.Height;
     WizardForm.WizardBitmapImage2.Height := WizardForm.OuterNotebook.Height;
-    WizardForm.BackButton.BringToFront;
-    WizardForm.NextButton.BringToFront;
-    WizardForm.CancelButton.BringToFront;
   end
   else
     WizardForm.OuterNotebook.Height := PagesHeight;
+
+  WasNext := WizardForm.ActiveControl = WizardForm.NextButton;
+  BackPill.Visible := WizardForm.BackButton.Visible;
+  NextPill.Visible := WizardForm.NextButton.Visible;
+  CancelPill.Visible := WizardForm.CancelButton.Visible;
+  if CurPageID = wpFinished then SetPicture(NextPill, 'finish')
+  else if CurPageID = wpSelectTasks then SetPicture(NextPill, 'install')   // the next click starts installing
+  else SetPicture(NextPill, 'next');
+  if CurPageID = wpFinished then NextPill.Caption := 'Finish'
+  else if CurPageID = wpSelectTasks then NextPill.Caption := 'Install'
+  else NextPill.Caption := 'Next';
+  PlaceButtons;
+  BackPill.BringToFront;
+  NextPill.BringToFront;
+  CancelPill.BringToFront;
+
+  if CurPageID = wpSelectTasks then
+  begin
+    ShowDesktopCard;
+    WizardForm.ActiveControl := DesktopCard;
+  end
+  else if CurPageID = wpFinished then
+  begin
+    LaunchCard.Visible := WizardForm.RunList.Items.Count > 0;
+    if LaunchCard.Visible then
+    begin
+      LaunchCard.Top := WizardForm.RunList.Top;
+      WizardForm.RunList.Left := Parked;
+      ShowLaunchCard;
+    end;
+    if NextPill.Visible then WizardForm.ActiveControl := NextPill;
+  end
+  else if WasNext and NextPill.Visible then
+    WizardForm.ActiveControl := NextPill;
+end;
+
+// The picture size closest to how big this screen draws things.
+function PictureSize: Integer;
+var
+  Sizes: array of Integer;
+  I: Integer;
+begin
+  Sizes := [100, 115, 130, 150, 175, 200, 225, 250, 300, 350];
+  Result := Sizes[0];
+  for I := 1 to GetArrayLength(Sizes) - 1 do
+    if Abs(Sizes[I] - ScaleX(100)) < Abs(Result - ScaleX(100)) then Result := Sizes[I];
+end;
+
+procedure Park(B: TWinControl);
+begin
+  B.Left := Parked;
+  B.TabStop := False;
 end;
 
 procedure InitializeWizard();
 var
-  Extra, Gap, Top: Integer;
+  Extra, Top: Integer;
 begin
-  Extra := ScaleY(18);
+  if IsDarkInstallMode then UiPrefix := 'dark-' else UiPrefix := 'light-';
+  UiPrefix := UiPrefix + IntToStr(PictureSize) + '-';
+  ExtractTemporaryFiles(UiPrefix + '*.png');
+
   // grow the window at the bottom only, so the pages keep their size and the buttons get the new space
+  Extra := ScaleY(20);
   WizardForm.ClientHeight := WizardForm.ClientHeight + Extra;
   WizardForm.OuterNotebook.Height := WizardForm.OuterNotebook.Height - Extra;
-  WizardForm.Bevel.Top := WizardForm.Bevel.Top - Extra;
-
-  StyleButton(WizardForm.BackButton, False);
-  StyleButton(WizardForm.NextButton, True);
-  StyleButton(WizardForm.CancelButton, False);
-
-  Gap := ScaleX(10);
-  Top := WizardForm.ClientHeight - WizardForm.NextButton.Height - ScaleY(16);
-  WizardForm.CancelButton.Top := Top;
-  WizardForm.NextButton.Top := Top;
-  WizardForm.BackButton.Top := Top;
-  WizardForm.CancelButton.Left := WizardForm.ClientWidth - ScaleX(20) - WizardForm.CancelButton.Width;
-  WizardForm.NextButton.Left := WizardForm.CancelButton.Left - Gap - WizardForm.NextButton.Width;
-  WizardForm.BackButton.Left := WizardForm.NextButton.Left - Gap - WizardForm.BackButton.Width;
-
-  // the folder page's Browse button to match, lined up with the folder box
-  with WizardForm.DirBrowseButton do
-  begin
-    Font.Size := 10;
-    // make room by shortening the folder box, so the two never overlap
-    WizardForm.DirEdit.Width := WizardForm.DirEdit.Width - (ScaleX(104) - Width);
-    Left := Left + Width - ScaleX(104);
-    Width := ScaleX(104);
-    Height := ScaleY(30);
-    Top := WizardForm.DirEdit.Top + (WizardForm.DirEdit.Height - Height) div 2;
-  end;
+  WizardForm.Bevel.Visible := False;
   PagesHeight := WizardForm.OuterNotebook.Height;
+
+  BackPill := MakePicture(WizardForm, 'back', 'Back', @BackClick);
+  NextPill := MakePicture(WizardForm, 'next', 'Next', @NextClick);
+  CancelPill := MakePicture(WizardForm, 'cancel', 'Cancel', @CancelClick);
+  Top := WizardForm.ClientHeight - NextPill.Height - ScaleY(14);
+  BackPill.Top := Top;
+  NextPill.Top := Top;
+  CancelPill.Top := Top;
+  Park(WizardForm.BackButton);
+  Park(WizardForm.NextButton);
+  Park(WizardForm.CancelButton);
+  PlaceButtons;
+
+  // folder page: Browse, lined up with a slightly shorter folder box
+  BrowsePill := MakePicture(WizardForm.SelectDirPage, 'browse', 'Browse for a folder', @BrowseClick);
+  BrowsePill.Left := WizardForm.DirBrowseButton.Left + WizardForm.DirBrowseButton.Width - BrowsePill.Width;
+  BrowsePill.Top := WizardForm.DirEdit.Top + (WizardForm.DirEdit.Height - BrowsePill.Height) div 2;
+  WizardForm.DirEdit.Width := BrowsePill.Left - ScaleX(8) - WizardForm.DirEdit.Left;
+  Park(WizardForm.DirBrowseButton);
+
+  // shortcut page and last page: a card with a switch instead of a small checkbox
+  DesktopCard := MakePicture(WizardForm.SelectTasksPage, 'desktop-off', 'Create a desktop shortcut', @DesktopClick);
+  DesktopCard.Left := WizardForm.TasksList.Left;
+  DesktopCard.Top := WizardForm.TasksList.Top;
+  Park(WizardForm.TasksList);
+  LaunchCard := MakePicture(WizardForm.FinishedPage, 'launch-on', 'Open Papyrus now', @LaunchClick);
+  LaunchCard.Left := WizardForm.RunList.Left;
+  LaunchCard.Top := WizardForm.RunList.Top;
+  LaunchCard.Visible := False;
+  Park(WizardForm.RunList);
 end;
 
 function InitializeUninstall(): Boolean;

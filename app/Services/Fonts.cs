@@ -8,7 +8,7 @@ using Windows.Foundation;
 namespace Papyrus.Services;
 
 /// <summary>
-/// Papyrus's bundled fonts: Inter for everything, Outfit for titles (Assets\Fonts, SIL Open Font License).
+/// Papyrus's bundled fonts: Nunito for everything, Fredoka for titles (Assets\Fonts, SIL Open Font License).
 /// How Windows wants a bundled font named differs between packaged and unpackaged apps and between WinUI builds,
 /// so this tries the usual ways and keeps the first one that really draws in the font (its text measures
 /// differently from the fallback font). If none does, the app simply stays in Segoe UI.
@@ -25,22 +25,22 @@ public static class Fonts
         {
             string dir = Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts");
             string fwd = dir.Replace('\\', '/');
-            log.AppendLine($"fonts folder: {dir} (Inter.ttf {(File.Exists(Path.Combine(dir, "Inter.ttf")) ? "found" : "MISSING")})");
+            log.AppendLine($"fonts folder: {dir} (Nunito.ttf {(File.Exists(Path.Combine(dir, "Nunito.ttf")) ? "found" : "MISSING")})");
 
             string? body = Pick(log, FontWeights.Normal,
-                "ms-appx:///Assets/Fonts/Inter.ttf#Inter",
-                "/Assets/Fonts/Inter.ttf#Inter",
-                "file:///" + fwd + "/Inter.ttf#Inter",
-                fwd + "/Inter.ttf#Inter",
-                "ms-appx:///Assets/Fonts/static/Inter-Regular.ttf#Inter",
-                "file:///" + fwd + "/static/Inter-Regular.ttf#Inter");
+                "ms-appx:///Assets/Fonts/Nunito.ttf#Nunito",
+                "/Assets/Fonts/Nunito.ttf#Nunito",
+                "file:///" + fwd + "/Nunito.ttf#Nunito",
+                fwd + "/Nunito.ttf#Nunito",
+                "ms-appx:///Assets/Fonts/static/Nunito-Regular.ttf#Nunito",
+                "file:///" + fwd + "/static/Nunito-Regular.ttf#Nunito");
             string? title = Pick(log, FontWeights.SemiBold,
-                "ms-appx:///Assets/Fonts/Outfit.ttf#Outfit",
-                "/Assets/Fonts/Outfit.ttf#Outfit",
-                "file:///" + fwd + "/Outfit.ttf#Outfit",
-                fwd + "/Outfit.ttf#Outfit",
-                "ms-appx:///Assets/Fonts/static/Outfit-SemiBold.ttf#Outfit SemiBold",
-                "file:///" + fwd + "/static/Outfit-SemiBold.ttf#Outfit SemiBold");
+                "ms-appx:///Assets/Fonts/Fredoka.ttf#Fredoka",
+                "/Assets/Fonts/Fredoka.ttf#Fredoka",
+                "file:///" + fwd + "/Fredoka.ttf#Fredoka",
+                fwd + "/Fredoka.ttf#Fredoka",
+                "ms-appx:///Assets/Fonts/static/Fredoka-SemiBold.ttf#Fredoka SemiBold",
+                "file:///" + fwd + "/static/Fredoka-SemiBold.ttf#Fredoka SemiBold");
 
             var r = Application.Current.Resources;
             if (body != null) { Body = body; r["ContentControlThemeFontFamily"] = new FontFamily(body); }

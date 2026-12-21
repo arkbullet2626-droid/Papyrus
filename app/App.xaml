@@ -98,12 +98,12 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
-            <!-- Fonts: Inter for everything, Outfit for titles (both bundled, SIL Open Font License).
+            <!-- Fonts: Nunito for everything, Fredoka for titles (both bundled, SIL Open Font License).
                  Segoe UI is the fallback if a font file can't be read. -->
-            <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/Inter.ttf#Inter, Segoe UI Variable Text, Segoe UI</FontFamily>
-            <FontFamily x:Key="PapyrusTitleFontFamily">ms-appx:///Assets/Fonts/Outfit.ttf#Outfit, Segoe UI Variable Display, Segoe UI</FontFamily>
+            <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/Nunito.ttf#Nunito, Segoe UI Variable Text, Segoe UI</FontFamily>
+            <FontFamily x:Key="PapyrusTitleFontFamily">ms-appx:///Assets/Fonts/Fredoka.ttf#Fredoka, Segoe UI Variable Display, Segoe UI</FontFamily>
             <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
-            <CornerRadius x:Key="OverlayCornerRadius">10</CornerRadius>
+            <CornerRadius x:Key="OverlayCornerRadius">16</CornerRadius>
 
             <!-- accent shades kept in step with the chosen accent by Services/Theme.cs -->
             <SolidColorBrush x:Key="PapyrusAccentBrush" Color="#7FB8A4" />
@@ -112,14 +112,19 @@
             <!-- every plain button: roomier and rounder (buttons with their own style set this themselves) -->
             <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="Padding" Value="16,8,16,9" />
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="18" />
+            </Style>
+            <!-- dropdowns and text boxes to match -->
+            <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Padding" Value="14,5,0,7" />
             </Style>
 
             <Style x:Key="CardBorderStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource PapyrusSurfaceBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource PapyrusBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="CornerRadius" Value="20" />
                 <Setter Property="Padding" Value="20" />
             </Style>
             <!-- a small rounded panel inside a card (the recorder's settings) -->
@@ -127,14 +132,14 @@
                 <Setter Property="Background" Value="{ThemeResource PapyrusInsetBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource PapyrusBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="CornerRadius" Value="16" />
                 <Setter Property="Padding" Value="12" />
             </Style>
             <!-- the tinted square behind a setting's icon -->
             <Style x:Key="IconChipStyle" TargetType="Border">
                 <Setter Property="Width" Value="28" />
                 <Setter Property="Height" Value="28" />
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="10" />
                 <Setter Property="Background" Value="{ThemeResource PapyrusAccentSoftBrush}" />
             </Style>
             <Style x:Key="SectionTitleStyle" TargetType="TextBlock">

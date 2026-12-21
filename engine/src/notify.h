@@ -22,7 +22,7 @@ static COLORREF kBg = RGB(0x18, 0x19, 0x1C), kBorder = RGB(0x2C, 0x2E, 0x33), kT
                 kSub = RGB(0x9B, 0x9E, 0xA4), kAmber = RGB(0x7F, 0xB8, 0xA4);
 static const COLORREF kOrange = RGB(0xE5, 0x6B, 0x5D);   // a problem
 
-// Papyrus's fonts (Outfit for the title, Inter for the detail), loaded privately from the app's folder
+// Papyrus's fonts (Fredoka for the title, Nunito for the detail), loaded privately from the app's folder
 // (<install>\app\Assets\Fonts\static). Falls back to Segoe UI if they are missing.
 static const wchar_t* s_titleFace = L"Segoe UI";
 static const wchar_t* s_bodyFace = L"Segoe UI";
@@ -41,8 +41,8 @@ static void loadFonts() {
         swprintf(path, MAX_PATH, L"%ls\\app\\Assets\\Fonts\\static\\%ls", dir, file);
         return AddFontResourceExW(path, FR_PRIVATE, nullptr) > 0;
     };
-    if (add(L"Outfit-SemiBold.ttf")) s_titleFace = L"Outfit SemiBold";
-    if (add(L"Inter-Regular.ttf")) s_bodyFace = L"Inter";
+    if (add(L"Fredoka-SemiBold.ttf")) s_titleFace = L"Fredoka SemiBold";
+    if (add(L"Nunito-Regular.ttf")) s_bodyFace = L"Nunito";
 }
 
 // Reads the app's look from settings.ini: theme (0 match Windows, 1 dark, 2 light) and accent "#RRGGBB".
