@@ -1,0 +1,27 @@
+name: Probe
+on: { push: { branches: ['capture/**'] } }
+jobs:
+  p:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          Get-WindowsFeature Server-Media-Foundation | ft Name,InstallState
+          Get-AppxPackage -AllUsers | ? Name -match 'HEVC|AV1|Video' | select Name
+          (Get-Command ffmpeg -ea 0).Source
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices; using System.Collections.Generic;
+          public class D {
+            [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct DM { [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string n; public ushort sv,dv,size,extra; public uint fields; public int x,y; public uint orient,fixedo; public short color,duplex,yres,tt,collate; [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string form; public ushort logpix; public uint bpp,w,h,flags,freq,a,b,c,d,e,f,g,i; }
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d,int m,ref DM dm);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref DM dm,uint f);
+            [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint f,out uint p,out uint m);
+            [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint f,ref uint p,byte[] pa,ref uint m,byte[] ma,IntPtr t);
+            [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(int[] r);
+            [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(int[] r);
+            public static string Run(){ var s=""; var dm=new DM(); dm.size=(ushort)Marshal.SizeOf(typeof(DM)); DM best=dm; int i=0; while(EnumDisplaySettingsW(null,i++,ref dm)){ s+=dm.w+"x"+dm.h+" "; if((long)dm.w*dm.h>(long)best.w*best.h) best=dm; } s+="\nbest "+best.w+"x"+best.h+" set="+ChangeDisplaySettingsW(ref best,0); return s; }
+            public static string Dpi(int want){ uint p,m; GetDisplayConfigBufferSizes(2,out p,out m); var pa=new byte[72*p]; var ma=new byte[64*m]; int q=QueryDisplayConfig(2,ref p,pa,ref m,ma,IntPtr.Zero); if(p==0) return "nopath "+q; int lo=BitConverter.ToInt32(pa,0),hi=BitConverter.ToInt32(pa,4),id=BitConverter.ToInt32(pa,8);
+              var g=new int[8]; g[0]=-3; g[1]=32; g[2]=lo; g[3]=hi; g[4]=id; int r=DisplayConfigGetDeviceInfo(g); var s="q="+q+" get="+r+" min="+g[5]+" cur="+g[6]+" max="+g[7]; var t=new int[6]; t[0]=-4; t[1]=24; t[2]=lo; t[3]=hi; t[4]=id; t[5]=g[7]; s+=" set="+DisplayConfigSetDeviceInfo(t); return s; }
+          }
+          '@
+          [D]::Run(); Start-Sleep 2; [D]::Dpi(0)
