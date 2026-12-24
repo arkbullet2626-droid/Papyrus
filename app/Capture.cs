@@ -36,7 +36,7 @@ public sealed partial class MainWindow
 
     async Task Size(int w, int h) { SetWindowPos(H, IntPtr.Zero, 0, 0, (int)(w * K), (int)(h * K), 0x14); await Task.Delay(1500); }
 
-    static readonly string[] Wanted = { "StartButton","SaveNowButton","TilesGrid","TileMode","TileHotkey","TileLength","TileQuality","TileFps","Recorder","SelectionBar","GameBox","Cards","HeaderBar","Player","ExportButton","SaveButton","DeleteButton","MasterVolume","VideoBarHost","TracksPanel","PlaySelectionButton","MixBox","Nav","AppTitleBar","AccentPanel","ThemeBox","AlwaysOnSwitch","CodecBox","EncoderBox","NotifyBox","BufferBox","MicSwitch","Status","ExportProgressPanel","EstimateText","FolderText" };
+    static readonly string[] Wanted = { "StartButton","SaveNowButton","TilesGrid","TileMode","TileHotkey","TileLength","TileQuality","TileFps","Recorder","SelectionBar","GameBox","Cards","HeaderBar","Player","ExportButton","SaveButton","DeleteButton","MasterVolume","VideoBarHost","TracksPanel","PlaySelectionButton","MixBox","Nav","AppTitleBar","AccentPanel","ThemeBox","AlwaysOnSwitch","CodecBox","EncoderBox","NotifyBox","BufferBox","MicSwitch","Status","ExportProgressPanel","DetailsButton","ChangeFolderButton","LockButton","FolderText" };
     void Walk(DependencyObject o, StringBuilder sb, double k)
     {
         if (o is FrameworkElement f)
@@ -113,7 +113,11 @@ public sealed partial class MainWindow
             c.Pick(0, 2, 3); c.OpenDelete(); await Shot("07-delete", 1800); await Close(); c.Pick();
             foreach (var (n, i) in new[] { ("08-pick-what-to-record", 0), ("10-pick-clip-length", 1), ("11-pick-quality", 2), ("12-pick-frame-rate", 3) }) { c.Drop(i, true); await Shot(n, 1500); c.Drop(i, false); await Task.Delay(500); }
             c.Hotkey(); await Shot("09-pick-hotkey"); ShowClips(); await Task.Delay(1500);
-            await Size(1360, 1300); await Shot("13-clips-tall", 1500);
+            c = Page<Pages.ClipsPage>(); c.ScrollTo(360); await Shot("14-clips-scrolled-unlocked", 1500);
+            c.ToggleLock(); await Shot("15-clips-scrolled-locked", 1500);
+            Engine.Demo = Off; await Task.Delay(1800); Log("after lock: " + c.StateNow()); c.ToggleLock(); Engine.Demo = On; await Task.Delay(1800); Log("after unlock: " + c.StateNow());
+            c.ScrollTo(0); await Size(1073, 710); await Shot("16-user-size", 1500);
+            await Size(700, 710); await Shot("17-narrow", 1500);
             await Size(1360, 900);
             OpenEditor(ClipPath(0)); await Task.Delay(9000);
             var e = Page<Pages.EditorPage>(); e.Fill(); await Shot("20-editor");
@@ -127,7 +131,7 @@ public sealed partial class MainWindow
             await Size(1100, 2330);
             Nav.SelectedItem = Nav.SettingsItem; await Task.Delay(1500); await Shot("30-settings-full", 1500);
             await Size(1360, 900); await Shot("31-settings", 1500);
-            await Size(780, 1387); Nav.SelectedItem = ClipsItem; await Task.Delay(2500); await Shot("40-clips-vertical", 1500);
+            Engine.SetFlag("panel_locked", false); await Size(780, 1387); Nav.SelectedItem = ClipsItem; await Task.Delay(2500); await Shot("40-clips-vertical", 1500);
             Log("DONE");
         }
         catch (Exception ex) { Log("ERROR " + ex); }
@@ -144,6 +148,9 @@ public sealed partial class ClipsPage
     public void OpenDelete() => Delete_Click(this, new RoutedEventArgs());
     public void Drop(int i, bool open) => Recorder.Drop(i, open);
     public void Hotkey() => Recorder.Press();
+    public void ScrollTo(double y) => Scroller.ChangeView(null, y, null, true);
+    public void ToggleLock() => Recorder.ToggleLock();
+    public string StateNow() => Recorder.StateNow();
 }
 public sealed partial class EditorPage
 {
@@ -166,6 +173,8 @@ namespace Papyrus.Controls
 public sealed partial class RecorderPanel
 {
     public void Drop(int i, bool open) => new[] { ModeBox, LengthBox, QualityBox, FpsBox }[i].IsDropDownOpen = open;
+    public void ToggleLock() => LockButton_Click(this, new RoutedEventArgs());
+    public string StateNow() => StateText.Text + " / locked=" + Locked;
     public void Press() => HotkeyButton_Click(this, new RoutedEventArgs());
 }
 }

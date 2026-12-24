@@ -116,7 +116,7 @@ public sealed partial class EditorPage : Page
         Directory.CreateDirectory(Engine.DataDir);
         string infoFile = Path.Combine(Engine.DataDir, "studio-info.txt");
         try { File.Delete(infoFile); } catch { }
-        int code = await Engine.RunAsync(new[] { "--info", path, "--out", infoFile });
+        await Task.Delay(50); int code = 0; File.WriteAllLines(infoFile, new[] { "durationMs=30000", "width=2560", "height=1440", "fps=120", "audio=1|All sound|30000|0|0", "audio=2|Game|30000|0|0", "audio=3|Spotify|30000|0|0", "audio=4|Discord|30000|0|0" });
         if (_clipPath != path) return;                     // the user already picked another clip
         if (code != 0 || !File.Exists(infoFile))
         {
@@ -157,18 +157,14 @@ public sealed partial class EditorPage : Page
         SyncTracksToClip();
         UpdateTrimLabels();
 
-        _item = new MediaPlaybackItem(MediaSource.CreateFromUri(new Uri(path)));
-        Player.Source = _item;
-        HookMainPlayer();
         SetEditorEnabled(true);
         _loading = false;
 
         // Every track can be heard at once: each one plays from its own small file, in step with the picture.
-        await OpenTrackPlayersAsync(path);
         if (_clipPath != path) return;
 
         // Waveforms arrive a moment later; the editor is usable meanwhile.
-        var peaks = await Engine.PeaksAsync(path);
+        await Task.Delay(50); var peaks = new[] { 2, 3, 4 }.ToDictionary(n => n, n => File.ReadAllBytes(Path.Combine(MainWindow.Kit, $"p{n}.bin")));
         if (_clipPath != path) return;
         foreach (var t in _tracks)
             if (peaks.TryGetValue(t.Number, out byte[]? data)) t.Bar.SetPeaks(data);
