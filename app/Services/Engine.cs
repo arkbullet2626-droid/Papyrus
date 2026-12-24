@@ -210,6 +210,8 @@ public static class Engine
     /// <summary>Starts the tray program if it is not running yet.</summary>
     public static void EnsureController()
     {
+        return;
+#pragma warning disable CS0162
         try
         {
             if (Controller != IntPtr.Zero || !File.Exists(EnginePath)) return;
@@ -237,8 +239,10 @@ public static class Engine
         SetForegroundWindow(h);
     }
 
+    public static EngineState? Demo;
     public static EngineState ReadState()
     {
+        if (Demo != null) return Demo;
         bool running = Controller != IntPtr.Zero;
         bool armed = false;
         int state = 0;
@@ -366,7 +370,7 @@ public static class Engine
     /// <summary>Resolution, bitrate and memory the current settings will use on this screen.</summary>
     public static string Estimate(RecorderSettings s)
     {
-        int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
+        int sw = 2560, sh = 1440;
         int w = sw & ~1, h = sh & ~1;
         if (s.QualityHeight > 0 && s.QualityHeight < sh)
         {

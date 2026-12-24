@@ -326,6 +326,13 @@ public sealed partial class ClipsPage : Page
             if (generation != _generation) return;
             if (card.ThumbLoaded || !_cards.ContainsKey(card.Path)) continue;
             card.ThumbLoaded = true;
+            {
+                int k = Array.FindIndex(MainWindow.Names, n => card.Path.EndsWith(n + ".mp4")) + 1;
+                card.Thumb.Source = new BitmapImage(new Uri(Path.Combine(MainWindow.Kit, "t" + k + ".png")));
+                card.Duration = "0:30"; card.Size = (long)((150 + (k * 37) % 48) * 1048576L); SetDetail(card);
+                continue;
+            }
+#pragma warning disable CS0162
             try
             {
                 StorageFile file = await StorageFile.GetFileFromPathAsync(card.Path);

@@ -1,144 +1,73 @@
-# Builds the engine, the Papyrus app and the setup wizard.
-#   - push to main: also publishes a GitHub release for the version in VERSION, if that release does not exist yet
-#   - push to a dev/ branch or a manual run: build only; the installer is attached to the run as an artifact
-name: Release
-
-on:
-  push:
-    branches: [main, 'dev/**']
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
+name: Capture
+on: { push: { branches: ['capture/**'] } }
+permissions: { contents: write }
 jobs:
-  build:
+  shots:
     runs-on: windows-latest
-    env:
-      DOTNET_NOLOGO: true
-      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    env: { DOTNET_NOLOGO: true, DOTNET_CLI_TELEMETRY_OPTOUT: true }
     steps:
       - uses: actions/checkout@v5
-
       - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '8.0.x'
-
-      - name: Read version
-        id: ver
+        with: { dotnet-version: '8.0.x' }
+      - name: Build
         shell: bash
-        run: echo "version=$(tr -d ' \r\n' < VERSION)" >> "$GITHUB_OUTPUT"
-
-      - name: Build engine
-        shell: bash
-        env:
-          PYTHON: python
+        env: { PYTHON: python }
         run: |
-          python -m pip install --quiet ziglang
+          python -m pip install --quiet ziglang pillow
           sh build.sh
-
-      - name: Publish Papyrus app
-        shell: pwsh
-        run: >
-          dotnet publish app/Papyrus.csproj
-          -c Release -r win-x64 -p:Platform=x64 --self-contained true
-          -p:Version=${{ steps.ver.outputs.version }}
-          -o dist/app
-
-      - name: Build setup wizard
-        shell: pwsh
-        run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          # 6.7 or newer gives the wizard Papyrus's colours (older versions build the plain style)
-          choco upgrade innosetup -y --no-progress | Out-Null
-          (Get-Item $iscc).VersionInfo.ProductVersion | ForEach-Object { "Inno Setup $_" }
-          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" installer\papyrus.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-ChildItem dist\*.exe
-
-      # Screenshots of the setup wizard and the app in light and dark, for checking the look without a PC.
-      - name: Screenshots
-        if: github.ref != 'refs/heads/main'
-        continue-on-error: true
+          python -m ziglang c++ -std=c++20 -target x86_64-windows-gnu -O1 capture/note.cpp -o dist/note.exe -lgdi32 -ldwmapi -luser32 -ladvapi32
+          dotnet publish app/Papyrus.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o dist/app -v q
+      - name: Capture
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          New-Item -ItemType Directory -Force shots | Out-Null
-          function Shot($name) {
-            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("shots\$name.png"); $g.Dispose(); $bmp.Dispose()
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices;
+          public class D {
+            [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct DM { [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string n; public ushort sv,dv,size,extra; public uint fields; public int x,y; public uint orient,fixedo; public short color,duplex,yres,tt,collate; [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string form; public ushort logpix; public uint bpp,w,h,flags,freq,a,b,c,d,e,f,g,i; }
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d,int m,ref DM dm);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref DM dm,uint f);
+            [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint f,out uint p,out uint m);
+            [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint f,ref uint p,byte[] pa,ref uint m,byte[] ma,IntPtr t);
+            [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(int[] r);
+            [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+            [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr v);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h,int a,out R r,int s);
+            [StructLayout(LayoutKind.Sequential)] public struct R { public int l,t,r,b; }
+            public static R Rect(){ R r; DwmGetWindowAttribute(GetForegroundWindow(),9,out r,16); return r; }
+            public static void Run(){ var dm=new DM(); dm.size=(ushort)Marshal.SizeOf(typeof(DM)); int i=0; while(EnumDisplaySettingsW(null,i++,ref dm)) if(dm.w==1920&&dm.h==1080){ ChangeDisplaySettingsW(ref dm,0); break; }
+              uint p,m; GetDisplayConfigBufferSizes(2,out p,out m); var pa=new byte[72*p]; var ma=new byte[64*m]; QueryDisplayConfig(2,ref p,pa,ref m,ma,IntPtr.Zero); var t=new int[6]; t[0]=-4; t[1]=24; t[2]=BitConverter.ToInt32(pa,0); t[3]=BitConverter.ToInt32(pa,4); t[4]=BitConverter.ToInt32(pa,8); t[5]=3; DisplayConfigSetDeviceInfo(t); }
           }
-          $setup = (Get-ChildItem dist\Papyrus-Setup-*.exe)[0].FullName
-          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
-          New-Item -Force $key | Out-Null
-          foreach ($mode in @('light', 'dark')) {
-            $v = if ($mode -eq 'light') { 1 } else { 0 }
-            Set-ItemProperty $key AppsUseLightTheme $v -Type DWord
-            Set-ItemProperty $key SystemUsesLightTheme $v -Type DWord
-            $p = Start-Process $setup -PassThru
-            Start-Sleep 8; Shot "setup-welcome-$mode"
-            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 3; Shot "setup-page2-$mode"
-            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 3; Shot "setup-page3-$mode"
-            # Space flips the shortcut switch (on in light mode; on, then off again in dark mode)
-            [System.Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 1; Shot "setup-switch-$mode"
-            if ($mode -eq 'dark') { [System.Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 1 }
-            Remove-Item "$env:USERPROFILE\Desktop\Papyrus.lnk" -ErrorAction SilentlyContinue
-            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 40; Shot "setup-finish-$mode"
-            "CHECK $mode shortcut on desktop: $(Test-Path "$env:USERPROFILE\Desktop\Papyrus.lnk")"
-            # press the rounded Finish button itself: Papyrus should open
-            [System.Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 8
-            "CHECK $mode opened after Finish: $([bool](Get-Process Papyrus -ErrorAction SilentlyContinue)); setup closed: $(-not (Get-Process Papyrus-Setup* -ErrorAction SilentlyContinue))"
-            Get-Process Papyrus, papyrus-engine -ErrorAction SilentlyContinue | Stop-Process -Force
-            Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -Recurse -ErrorAction SilentlyContinue
-            Remove-Item "$env:LOCALAPPDATA\Programs\Papyrus" -Recurse -Force -ErrorAction SilentlyContinue
-            Get-Process Papyrus-Setup* -ErrorAction SilentlyContinue | Stop-Process -Force
-            Get-Process | Where-Object { $_.Path -like "$env:TEMP*is-*" } | Stop-Process -Force -ErrorAction SilentlyContinue
-            $a = Start-Process dist\app\Papyrus.exe -PassThru
-            Start-Sleep 12; Shot "app-$mode"
-            Stop-Process $a -Force -ErrorAction SilentlyContinue
-            Get-Process papyrus-engine -ErrorAction SilentlyContinue | Stop-Process -Force
-            Start-Sleep 2
+          '@
+          [D]::Run(); Start-Sleep 4; [void][D]::SetThreadDpiAwarenessContext([IntPtr](-4))
+          $env:PAPYRUS_KIT = "$PWD\capture"; New-Item -Force -ItemType Directory capture\out | Out-Null
+          $data = "$env:LOCALAPPDATA\Opifex\Papyrus"; New-Item -Force -ItemType Directory $data | Out-Null
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'; New-Item -Force $key | Out-Null
+          Set-ItemProperty $key AppsUseLightTheme 0 -Type DWord; Set-ItemProperty $key SystemUsesLightTheme 0 -Type DWord
+          $sets = @(@('dark-',1,'#7FB8A4'),@('light-',2,'#7FB8A4'),@('gold-',1,'#F2B544'),@('sky-',1,'#6AA8E8'),@('coral-',1,'#E48A7B'))
+          foreach ($s in $sets) {
+            [IO.File]::WriteAllText("$data\settings.ini", "[papyrus]`r`ntheme=$($s[1])`r`naccent=$($s[2])`r`nclips_dir=C:\Users\You\Videos\Papyrus`r`n", [Text.Encoding]::Unicode)
+            if ($s[0] -eq 'dark-') { & dist\note.exe }
+            $env:PAPYRUS_SET = $s[0]; $a = Start-Process dist\app\Papyrus.exe -PassThru
+            if (-not $a.WaitForExit(240000)) { "TIMEOUT $($s[0])"; $a.Kill() }
           }
-          Get-ChildItem shots
-          Get-ChildItem dist\app\Assets -Recurse | Select-Object -ExpandProperty FullName
-          Get-Content "$env:LOCALAPPDATA\Opifex\Papyrus\logs\app-fonts.txt" -ErrorAction SilentlyContinue
-          # also into the log in chunks (artifact storage isn't reachable from every review machine)
-          foreach ($f in Get-ChildItem shots\*.png) {
-            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
-            for ($i = 0; $i -lt $b64.Length; $i += 6000) {
-              "SHOT|$($f.BaseName)|$($b64.Substring($i, [Math]::Min(6000, $b64.Length - $i)))"
-            }
-          }
-
-      - uses: actions/upload-artifact@v5
-        if: github.ref != 'refs/heads/main'
-        continue-on-error: true
-        with:
-          name: screenshots
-          path: shots/
-
-      - uses: actions/upload-artifact@v5
-        with:
-          name: Papyrus-Setup-${{ steps.ver.outputs.version }}
-          path: dist/Papyrus-Setup-*.exe
-
-      - name: Publish release
-        if: github.ref == 'refs/heads/main'
+          Get-Content capture\out\log.txt
+          curl.exe -sSL -o setup.exe https://github.com/arkbullet2626-droid/Papyrus/releases/latest/download/PapyrusSetup.exe
+          function Snap($n) { $r=[D]::Rect(); $w=$r.r-$r.l; $h=$r.b-$r.t; "$n $w x $h"; $b=New-Object Drawing.Bitmap $w,$h; $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.l,$r.t,0,0,$b.Size); $b.Save("$PWD\capture\out\$n.png") }
+          Start-Process .\setup.exe; Start-Sleep 9; Snap 'setup-1-welcome'
+          [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; Snap 'setup-2-folder'
+          [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 1; Snap 'setup-3-shortcut'
+          [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 40; Snap 'setup-4-ready'
+      - name: Save
+        if: always()
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.ver.outputs.version }}
         run: |
-          if gh release view "v$V" >/dev/null 2>&1; then
-            echo "Release v$V already exists - nothing to publish."
-            exit 0
-          fi
-          notes="docs/releases/v$V.md"
-          [ -f "$notes" ] || { mkdir -p docs/releases; echo "Papyrus $V" > "$notes"; }
-          # Also under fixed names, so ".../releases/latest/download/PapyrusSetup.exe" always gets the newest one
-          cp "dist/Papyrus-Setup-$V.exe" dist/PapyrusSetup.exe
-          cp assets/papyrus-logo.png dist/papyrus-logo.png
-          gh release create "v$V" "dist/Papyrus-Setup-$V.exe" dist/PapyrusSetup.exe dist/papyrus-logo.png --title "Papyrus $V" --notes-file "$notes" --target "$GITHUB_SHA"
+          python - <<'PY'
+          import glob,struct,os
+          from PIL import Image
+          for f in glob.glob('capture/out/*.raw'):
+              d=open(f,'rb').read(); w,h=struct.unpack('<ii',d[:8]); Image.frombuffer('RGBA',(w,h),d[8:],'raw','BGRA',0,1).convert('RGB').save(f[:-3]+'png',optimize=True); os.remove(f)
+          PY
+          git config user.name capture; git config user.email capture@users.noreply.github.com
+          git add -f capture/out && git commit -qm "Screenshots" && git push -q origin HEAD:refs/heads/shots-output -f

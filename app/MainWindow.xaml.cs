@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
         UpdateStateDot();
 
         Nav.SelectedItem = ClipsItem;
+        _ = CaptureAsync();
     }
 
     /// <summary>The minimise / maximise / close buttons follow the app's light or dark look.</summary>
