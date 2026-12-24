@@ -43,6 +43,8 @@ public static class Dialogs
             CloseButtonStyle = BigButton((Style)Res("DefaultButtonStyle")),
             RequestedTheme = (root.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default,
         };
+        // Windows restyles the button Enter presses, which drops our rounding: put the shape back once it is on screen.
+        d.Opened += (_, _) => Reshape(d);
         d.Resources["ContentDialogMaxWidth"] = Math.Max(width, 320);
         d.Resources["ContentDialogMinWidth"] = Math.Min(width, 480);
         d.Resources["ContentDialogPadding"] = new Thickness(28, 24, 28, 24);
@@ -59,6 +61,19 @@ public static class Dialogs
             d.Resources["AccentButtonBorderBrushPointerOver"] = new SolidColorBrush(red);
         }
         return d;
+    }
+
+    private static void Reshape(DependencyObject o)
+    {
+        if (o is Button { Name: "PrimaryButton" or "CloseButton" } b)
+        {
+            b.CornerRadius = new CornerRadius(21);
+            b.MinHeight = 42;
+            b.Padding = new Thickness(18, 10, 18, 11);
+            return;
+        }
+        int n = VisualTreeHelper.GetChildrenCount(o);
+        for (int i = 0; i < n; i++) Reshape(VisualTreeHelper.GetChild(o, i));
     }
 
     public static Style BigButton(Style basedOn)

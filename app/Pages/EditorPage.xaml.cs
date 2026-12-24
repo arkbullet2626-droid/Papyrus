@@ -450,6 +450,7 @@ public sealed partial class EditorPage : Page
         _exporting = true;
         ExportButton.IsEnabled = false;
         ExportProgressPanel.Visibility = Visibility.Visible;
+        EditorTitle.Visibility = Visibility.Collapsed;           // the progress takes its place
         ExportProgress.IsIndeterminate = true;
         ExportProgressText.Text = "Preparing...";
         string temp = Path.Combine(Engine.DataDir, "export-temp", "clip.mp4");
@@ -496,6 +497,7 @@ public sealed partial class EditorPage : Page
             try { File.Delete(temp); } catch { }
             _exporting = false;
             ExportProgressPanel.Visibility = Visibility.Collapsed;
+            EditorTitle.Visibility = Visibility.Visible;
             ExportButton.IsEnabled = _clipPath != null;
         }
     }

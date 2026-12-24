@@ -162,6 +162,7 @@ public sealed partial class RecorderPanel : UserControl
     private void TilesGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         double w = e.NewSize.Width;
+        SaveNowText.Visibility = w < 520 ? Visibility.Collapsed : Visibility.Visible;     // narrow window: just the icon
         int cols = w >= 690 ? 5 : w >= 400 ? 3 : 2;
         if (cols == _tileCols) return;
         _tileCols = cols;
