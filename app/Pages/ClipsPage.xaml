@@ -20,8 +20,8 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="Clips" Style="{StaticResource PageTitleStyle}" />
-            <ComboBox x:Name="GameBox" Grid.Column="1" MinWidth="200" VerticalAlignment="Center" Visibility="Collapsed"
+            <TextBlock Text="Clips" Style="{StaticResource PageTitleStyle}" TextWrapping="NoWrap" />
+            <ComboBox x:Name="GameBox" Grid.Column="1" MinWidth="130" MaxWidth="240" VerticalAlignment="Center" Visibility="Collapsed"
                       SelectionChanged="GameBox_SelectionChanged" />
             <Button Grid.Column="2" Click="OpenFolder_Click" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8">
