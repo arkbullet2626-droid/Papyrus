@@ -29,8 +29,20 @@ public sealed partial class RecorderPanel : UserControl
     {
         InitializeComponent();
         _poll.Tick += (_, _) => RefreshState();
-        Loaded += (_, _) => { LoadSettings(); RefreshState(); ShowFolder(); Engine.ClipsDirChanged += OnClipsDirChanged; _poll.Start(); };
-        Unloaded += (_, _) => { _poll.Stop(); Engine.ClipsDirChanged -= OnClipsDirChanged; };
+        ShowLock();
+        Loaded += (_, _) =>
+        {
+            LoadSettings(); RefreshState(); ShowFolder();
+            Engine.ClipsDirChanged -= OnClipsDirChanged;
+            Engine.ClipsDirChanged += OnClipsDirChanged;
+            _poll.Start();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (IsLoaded) return;                          // only moved: locking puts the panel in another part of the page
+            _poll.Stop();
+            Engine.ClipsDirChanged -= OnClipsDirChanged;
+        };
     }
 
     private static void SelectByTag(ComboBox box, int value)
@@ -114,21 +126,35 @@ public sealed partial class RecorderPanel : UserControl
     // --- Where clips are saved ------------------------------------------------------------------------------------
     private void ShowFolder()
     {
-        FolderText.Text = Engine.ClipsDir;
+        FolderText.Text = "Saves to " + Engine.ClipsDir;
         ToolTipService.SetToolTip(FolderText, Engine.ClipsDir);
         DefaultFolderButton.Visibility = Engine.ClipsDirIsDefault ? Visibility.Collapsed : Visibility.Visible;
     }
     private void OnClipsDirChanged() => DispatcherQueue.TryEnqueue(ShowFolder);
     private async void ChangeFolder_Click(object sender, RoutedEventArgs e) => await ClipsFolder.ChangeAsync(XamlRoot);
     private async void DefaultFolder_Click(object sender, RoutedEventArgs e) => await ClipsFolder.UseDefaultAsync(XamlRoot);
-    private void OpenFolder_Click(object sender, RoutedEventArgs e)
+
+    // --- Lock: keep the panel in place, or let it scroll away with the clips -----------------------------------------
+    public bool Locked { get; private set; } = Engine.GetFlag("panel_locked", false);
+    public event Action? LockChanged;
+
+    private void LockButton_Click(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            Directory.CreateDirectory(Engine.ClipsDir);
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Engine.ClipsDir) { UseShellExecute = true });
-        }
-        catch (Exception ex) { App.Window?.ShowStatus(ex.Message, true); }
+        Locked = !Locked;
+        Engine.SetFlag("panel_locked", Locked);
+        ShowLock();
+        LockChanged?.Invoke();
+    }
+
+    private void ShowLock()
+    {
+        LockIcon.Glyph = Locked ? "\uE72E" : "\uE785";
+        if (Locked && Application.Current.Resources.TryGetValue("PapyrusAccentBrush", out object b)) LockIcon.Foreground = (Microsoft.UI.Xaml.Media.Brush)b;
+        else LockIcon.ClearValue(IconElement.ForegroundProperty);
+        string tip = Locked ? "Locked: this panel stays here while you scroll. Click to let it scroll away with the clips."
+                            : "Unlocked: this panel scrolls away with the clips. Click to keep it here.";
+        ToolTipService.SetToolTip(LockButton, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(LockButton, tip);
     }
 
     // --- Tile layout: 5 across on a wide window, 3 + 2 on a medium one, 2 + 2 + 1 on a narrow one --------------------
@@ -136,12 +162,13 @@ public sealed partial class RecorderPanel : UserControl
     private void TilesGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         double w = e.NewSize.Width;
-        int cols = w >= 900 ? 5 : w >= 540 ? 3 : 2;
+        int cols = w >= 690 ? 5 : w >= 400 ? 3 : 2;
         if (cols == _tileCols) return;
         _tileCols = cols;
         TilesGrid.ColumnDefinitions.Clear();
         TilesGrid.RowDefinitions.Clear();
-        for (int c = 0; c < cols; c++) TilesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        double[] share = { 1.75, 1.25, 1.05, 1, 0.9 };             // in one row, the longer choices get more room
+        for (int c = 0; c < cols; c++) TilesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(cols == 5 ? share[c] : 1, GridUnitType.Star) });
         int rows = (5 + cols - 1) / cols;
         for (int r = 0; r < rows; r++) TilesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         FrameworkElement[] tiles = { TileMode, TileHotkey, TileLength, TileQuality, TileFps };

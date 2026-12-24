@@ -73,6 +73,8 @@ public sealed partial class ClipsPage : Page
         InitializeComponent();
         _hoverTimer.Tick += HoverTimer_Tick;
         _syncTimer.Tick += (_, _) => { _syncTimer.Stop(); _ = SyncAsync(); };
+        Recorder.LockChanged += PlaceRecorder;
+        PlaceRecorder();
         ShowLocation();
         Unloaded += (_, _) => Shutdown();
 
@@ -97,6 +99,15 @@ public sealed partial class ClipsPage : Page
         ShowLocation();
         StartWatching();
         _ = SyncAsync();
+    }
+
+    /// <summary>Locked: the recorder panel stays above the list. Unlocked: it is the first thing in the list and scrolls away.</summary>
+    private void PlaceRecorder()
+    {
+        Border to = Recorder.Locked ? LockedHost : ScrollHost, from = Recorder.Locked ? ScrollHost : LockedHost;
+        if (!ReferenceEquals(to.Child, Recorder)) { from.Child = null; to.Child = Recorder; }
+        to.Visibility = Visibility.Visible;
+        from.Visibility = Visibility.Collapsed;
     }
 
     private void ShowLocation() => LocationText.Text = "Right-click a clip to select it. Hover for a preview, click to edit.";
@@ -449,7 +460,7 @@ public sealed partial class ClipsPage : Page
             card.Check.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
         SelectionBar.Visibility = selecting ? Visibility.Visible : Visibility.Collapsed;
-        LocationText.Visibility = selecting ? Visibility.Collapsed : Visibility.Visible;
+        TitleBar.Visibility = selecting ? Visibility.Collapsed : Visibility.Visible;     // the bar takes the title's place
         int n = _selected.Count;
         SelectionText.Text = n == 1 ? "1 clip selected" : $"{n} clips selected";
         RenameButton.IsEnabled = n == 1;
