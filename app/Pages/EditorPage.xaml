@@ -23,7 +23,7 @@
                     <TextBlock Text="Back to clips" />
                 </StackPanel>
             </Button>
-            <TextBlock Grid.Column="1" Text="Editor" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" />
+            <TextBlock x:Name="EditorTitle" Grid.Column="1" Text="Editor" TextWrapping="NoWrap" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" />
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <StackPanel x:Name="ExportProgressPanel" Orientation="Horizontal" Spacing="8" Visibility="Collapsed" VerticalAlignment="Center">
                     <ProgressBar x:Name="ExportProgress" Width="140" Maximum="100" VerticalAlignment="Center" />

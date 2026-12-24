@@ -36,10 +36,11 @@
                     <TextBlock x:Name="StatusText" Style="{StaticResource CaptionStyle}" Margin="17,0,0,0" MaxLines="2" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <Button x:Name="SaveNowButton" Grid.Column="2" Height="36" Padding="14,0" CornerRadius="18"
-                        Click="SaveNow_Click" VerticalAlignment="Center">
+                        Click="SaveNow_Click" VerticalAlignment="Center"
+                        AutomationProperties.Name="Save clip now" ToolTipService.ToolTip="Save the last moments as a clip">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE74E;" FontSize="13" VerticalAlignment="Center" />
-                        <TextBlock Text="Save clip now" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SaveNowText" Text="Save clip now" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="LockButton" Grid.Column="3" Width="36" Height="36" Padding="0" CornerRadius="18"
