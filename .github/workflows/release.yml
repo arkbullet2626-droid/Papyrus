@@ -47,7 +47,7 @@ jobs:
           Set-ItemProperty $key AppsUseLightTheme 0 -Type DWord; Set-ItemProperty $key SystemUsesLightTheme 0 -Type DWord
           $sets = @(@('dark-',1,'#7FB8A4'),@('light-',2,'#7FB8A4'),@('gold-',1,'#F2B544'),@('sky-',1,'#6AA8E8'),@('coral-',1,'#E48A7B'))
           foreach ($s in $sets) {
-            [IO.File]::WriteAllText("$data\settings.ini", "[papyrus]`r`ntheme=$($s[1])`r`naccent=$($s[2])`r`nclips_dir=C:\Users\You\Videos\Papyrus`r`n", [Text.Encoding]::Unicode)
+            [IO.File]::WriteAllText("$data\settings.ini", "[papyrus]`r`ntheme=$($s[1])`r`naccent=$($s[2])`r`nclips_dir=C:\Users\You\Videos\Papyrus`r`nbuffer_dir=C:\Users\You\AppData\Local\Opifex\Papyrus\buffer`r`n", [Text.Encoding]::Unicode)
             if ($s[0] -eq 'dark-') { & dist\note.exe }
             $env:PAPYRUS_SET = $s[0]; $a = Start-Process dist\app\Papyrus.exe -PassThru
             if (-not $a.WaitForExit(240000)) { "TIMEOUT $($s[0])"; $a.Kill() }

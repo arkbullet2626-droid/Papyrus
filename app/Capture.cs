@@ -36,7 +36,7 @@ public sealed partial class MainWindow
 
     async Task Size(int w, int h) { SetWindowPos(H, IntPtr.Zero, 0, 0, (int)(w * K), (int)(h * K), 0x14); await Task.Delay(1500); }
 
-    static readonly string[] Wanted = { "StartButton","SaveNowButton","TilesGrid","TileMode","TileHotkey","TileLength","TileQuality","TileFps","Recorder","SelectionBar","GameBox","Cards","HeaderBar","Player","ExportButton","SaveButton","DeleteButton","MasterVolume","VideoBarHost","TracksPanel","PlaySelectionButton","MixBox","Nav","AppTitleBar","AccentPanel","ThemeBox","AlwaysOnSwitch","CodecBox","EncoderBox","NotifyBox","BufferBox","MicSwitch","Status","ExportProgressPanel","DetailsButton","ChangeFolderButton","LockButton","FolderText" };
+    static readonly string[] Wanted = { "StartButton","SaveNowButton","TilesGrid","TileMode","TileHotkey","TileLength","TileQuality","TileFps","Recorder","SelectionBar","GameBox","Cards","HeaderBar","Player","ExportButton","SaveButton","DeleteButton","MasterVolume","VideoBarHost","TracksPanel","PlaySelectionButton","MixBox","Nav","AppTitleBar","AccentPanel","ThemeBox","AlwaysOnSwitch","CodecBox","EncoderBox","NotifyBox","BufferBox","MicSwitch","Status","ExportProgressPanel","DetailsButton","EditorTitle","ChangeFolderButton","LockButton","FolderText" };
     void Walk(DependencyObject o, StringBuilder sb, double k)
     {
         if (o is FrameworkElement f)
@@ -79,7 +79,7 @@ public sealed partial class MainWindow
     static EngineState Wait = new(true, true, 1, "Waiting for a fullscreen game. Nothing is recorded until one is open.");
     static EngineState On = new(true, true, 2, "Press Ctrl + Shift + F9 to save the last 30 seconds.");
     static string ClipPath(int i) => Path.Combine(Engine.ClipsDir, Names[i] + ".mp4");
-    static void Put(int i) { File.Copy(Path.Combine(Kit, "clip.mp4"), ClipPath(i), true); File.SetLastWriteTime(ClipPath(i), new DateTime(2026, 12, 23, 20, 14, 0).AddMinutes(-37 * i * (i + 1) / 2 * (i > 3 ? 9 : 1))); }
+    static void Put(int i) { File.Copy(Path.Combine(Kit, "clip.mp4"), ClipPath(i), true); if (i == 0) using (var z = File.OpenWrite(ClipPath(0))) z.SetLength(187L << 20); File.SetLastWriteTime(ClipPath(i), new DateTime(2026, 12, 23, 20, 14, 0).AddMinutes(-37 * i * (i + 1) / 2 * (i > 3 ? 9 : 1))); }
     T Page<T>() where T : class => (ContentFrame.Content as T)!;
     async Task Close() { foreach (var p in VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)) { if (p.Child is ContentDialog d) d.Hide(); } await Task.Delay(700); }
 
@@ -91,6 +91,7 @@ public sealed partial class MainWindow
             Directory.CreateDirectory(Out); Directory.CreateDirectory(Engine.ClipsDir);
             var s = Engine.LoadSettings(); s.QualityHeight = 1440; s.Fps = 120; s.ClipSeconds = 30; Engine.SaveSettings(s);
             bool main = Set == "dark-";
+            File.WriteAllLines(Path.Combine(Engine.DataDir, "clip-games.txt"), Names.Select((n, i) => n + "\t" + new[] { "Arena shooter", "Car football", "Arena shooter", "Fantasy adventure", "Parkour", "Racing", "Arena shooter", "Fantasy adventure" }[i]));
             foreach (var f in Directory.GetFiles(Engine.ClipsDir, "*.mp4")) File.Delete(f);
             for (int i = main ? 1 : 0; i < 8; i++) Put(i);
             await Task.Delay(1500);
@@ -111,7 +112,6 @@ public sealed partial class MainWindow
             c.Pick(0, 2, 3); await Shot("05-clips-selected");
             c.Pick(0); await Task.Delay(300); c.OpenRename(); await Shot("06-rename", 1800); await Close();
             c.Pick(0, 2, 3); c.OpenDelete(); await Shot("07-delete", 1800); await Close(); c.Pick();
-            foreach (var (n, i) in new[] { ("08-pick-what-to-record", 0), ("10-pick-clip-length", 1), ("11-pick-quality", 2), ("12-pick-frame-rate", 3) }) { c.Drop(i, true); await Shot(n, 1500); c.Drop(i, false); await Task.Delay(500); }
             c.Hotkey(); await Shot("09-pick-hotkey"); ShowClips(); await Task.Delay(1500);
             c = Page<Pages.ClipsPage>(); c.ScrollTo(360); await Shot("14-clips-scrolled-unlocked", 1500);
             c.ToggleLock(); await Shot("15-clips-scrolled-locked", 1500);
@@ -128,7 +128,7 @@ public sealed partial class MainWindow
             await Size(1360, 1560); e.Fill(); await Shot("25-editor-full", 1500);
             e.Trim(8.2, 24.6); e.Fill(); await Shot("26-editor-trimmed");
             e.TrackOff(1, 2, 45); await Shot("27-editor-track-off");
-            await Size(1100, 2330);
+            await Size(1100, 1930);
             Nav.SelectedItem = Nav.SettingsItem; await Task.Delay(1500); await Shot("30-settings-full", 1500);
             await Size(1360, 900); await Shot("31-settings", 1500);
             Engine.SetFlag("panel_locked", false); await Size(780, 1387); Nav.SelectedItem = ClipsItem; await Task.Delay(2500); await Shot("40-clips-vertical", 1500);
@@ -163,7 +163,7 @@ public sealed partial class EditorPage
     }
     public void OpenExport() => Export_Click(this, new RoutedEventArgs());
     public void OpenDelete() => Delete_Click(this, new RoutedEventArgs());
-    public void Progress(double p) { ExportProgressPanel.Visibility = p < 0 ? Visibility.Collapsed : Visibility.Visible; ExportProgress.Value = p; ExportProgressText.Text = $"Making it smaller: {p:0}%"; }
+    public void Progress(double p) { ExportProgressPanel.Visibility = p < 0 ? Visibility.Collapsed : Visibility.Visible; ExportProgress.Value = p; EditorTitle.Visibility = p < 0 ? Visibility.Visible : Visibility.Collapsed; ExportProgressText.Text = $"Making it smaller: {p:0}%"; }
     public void Trim(double a, double b) { _videoBar.SetRange(a, b); foreach (var t in _tracks) t.Bar.SetRange(a, b); SyncTracksToClip(); UpdateTrimLabels(); }
     public void TrackOff(int off, int vol, double v) { _tracks[off].On.IsOn = false; _tracks[vol].Volume.Value = v; }
 }
