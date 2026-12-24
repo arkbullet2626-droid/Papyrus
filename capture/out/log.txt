@@ -1,0 +1,36 @@
+dark-01-clips-off 2356x1563 ok=True k=1.75
+dark-02-clips-waiting 2356x1563 ok=True k=1.75
+dark-03-clips-recording 2356x1563 ok=True k=1.75
+dark-04-clips-new-clip-arrived 2356x1563 ok=True k=1.75
+dark-05-clips-selected 2356x1563 ok=True k=1.75
+dark-06-rename 2356x1563 ok=True k=1.75
+dark-07-delete 2356x1563 ok=True k=1.75
+dark-09-pick-hotkey 2356x1563 ok=True k=1.75
+dark-14-clips-scrolled-unlocked 2356x1563 ok=True k=1.75
+dark-15-clips-scrolled-locked 2356x1563 ok=True k=1.75
+after lock: Clipping is off / locked=True
+after unlock: Clipping is on / locked=False
+dark-16-user-size 1853x1230 ok=True k=1.75
+dark-17-narrow 1201x1230 ok=True k=1.75
+dark-20-editor 2356x1563 ok=True k=1.75
+dark-21-export 2356x1563 ok=True k=1.75
+dark-22-exporting 2356x1563 ok=True k=1.75
+dark-23-export-done 2356x1563 ok=True k=1.75
+dark-24-editor-delete 2356x1563 ok=True k=1.75
+dark-25-editor-full 2356x2718 ok=True k=1.75
+dark-26-editor-trimmed 2356x2718 ok=True k=1.75
+dark-27-editor-track-off 2356x2718 ok=True k=1.75
+dark-30-settings-full 1901x3365 ok=True k=1.75
+dark-31-settings 2356x1563 ok=True k=1.75
+dark-40-clips-vertical 1341x2415 ok=True k=1.75
+DONE
+light-clips-recording 2356x1563 ok=True k=1.75
+light-editor 2356x1563 ok=True k=1.75
+light-settings 2356x1563 ok=True k=1.75
+DONE
+gold-clips-recording 2356x1563 ok=True k=1.75
+DONE
+sky-clips-recording 2356x1563 ok=True k=1.75
+DONE
+coral-clips-recording 2356x1563 ok=True k=1.75
+DONE
