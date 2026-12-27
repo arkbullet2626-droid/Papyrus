@@ -112,6 +112,7 @@ struct Writer {
         uint32_t sizes[GROUP_MAX];
     } tr[Mp4Mux::MAX_TRACKS];
     uint32_t fps = 0;
+    uint64_t flushedAt = 0;
     uint64_t frames = 0, bytes = 0;       // pictures, bytes of sample data
     uint64_t silentFrames = 0, droppedSound = 0;
     int64_t  t0 = 0, base = 0, minNow = 0, minPrev = 0;
@@ -124,7 +125,7 @@ struct Writer {
             groups = (uint8_t*)malloc((size_t)GROUP_BYTES * Mp4Mux::MAX_TRACKS);
         }
         if (!out || !ent || !groups) return false;
-        outN = entN = 0; frames = bytes = silentFrames = droppedSound = 0; failed = false;
+        outN = entN = 0; flushedAt = 0; frames = bytes = silentFrames = droppedSound = 0; failed = false;
         t0 = base = minNow = minPrev = 0;
         for (Track& k : tr) k = Track{};
         fps = framesPerSecond;
@@ -144,7 +145,10 @@ struct Writer {
 
     // --- picture: begin, any number of put(), end ------------------------------------------------------------------
     void beginVideo(bool key, int64_t t) {
-        if (key) flushSound();                                       // each second of sound sits together, track by track
+        if (key) {
+            flushSound();                                            // each second of sound sits together, track by track
+            if (frames - flushedAt >= 2 * (uint64_t)fps) { flushOut(); flushIdx(); flushedAt = frames; }   // a crash costs about 2 s at most
+        }
         if (!frames) { t0 = t; base = minNow = minPrev = 0; }
         // How late the picture's own clock runs. One late frame means nothing; if even the most punctual frame of
         // the last seconds is late, time was lost for good and the timeline moves.

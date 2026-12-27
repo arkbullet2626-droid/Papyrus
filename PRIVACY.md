@@ -30,7 +30,7 @@ Opifex Studios can't see any of these.
 - **Settings and logs:** `%LOCALAPPDATA%\Opifex\Papyrus`:
   - `settings.ini`: your choices in Papyrus.
   - `clip-games.txt`: which game a clip belongs to, for clips you've renamed in Papyrus.
-  - `logs\`: what the recorder did, for troubleshooting: performance figures, errors, your graphics card's name, and the names of saved clips (which include the game's name). Nothing is sent to us; if you report a problem, you choose whether to share a log.
+  - `logs\`: what the recorder did, for troubleshooting: performance figures, errors, your graphics card's name, and the names of saved clips and recordings (which include the game's name). Nothing is sent to us; if you report a problem, you choose whether to share a log.
   - `buffer\`: the SSD replay buffer file, only while clipping with the SSD option, deleted when clipping stops.
   - `preview\` and `export-temp\`: short-lived copies the editor uses to play each sound track and to make exports. They're replaced or deleted as you go.
 - **Windows' own copies:** like with any video file, Windows may keep thumbnails of your clips in its thumbnail cache. If you use **Export** with "Copy to the clipboard", the file is put on the Windows clipboard; if you've turned on Windows clipboard history or clipboard sync across devices, Windows handles it as its settings say.
@@ -38,7 +38,7 @@ Opifex Studios can't see any of these.
 ## What Papyrus changes on your PC
 
 - **Always on** (off by default): adds an entry named "Papyrus" to your Windows startup list, so Papyrus starts when you sign in and starts clipping. Turning it off removes the entry.
-- **Your clips:** Papyrus only renames, moves or deletes clips when you tell it to. Deleting moves them to the Recycle Bin.
+- **Your clips:** Papyrus only renames, moves or deletes clips when you tell it to. Deleting moves them to the Recycle Bin (if a file is too big for it, Windows asks before deleting it for good).
 
 ## What goes online
 
@@ -64,7 +64,7 @@ Papyrus is for people **13 and older**. It has no accounts and doesn't send us a
 
 ## Changes
 
-This policy describes Papyrus version 0.19.0. If a new version changes what Papyrus records, stores or sends, we'll update this policy and the date at the top before that version is released.
+This policy describes Papyrus version 0.22.0. If a new version changes what Papyrus records, stores or sends, we'll update this policy and the date at the top before that version is released.
 
 ## Contact
 
