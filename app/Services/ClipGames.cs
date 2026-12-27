@@ -30,7 +30,7 @@ public static partial class ClipGames
                 {
                     int tab = line.IndexOf('\t');
                     // clips deleted since are forgotten, so the file never grows forever
-                    if (tab > 0 && tab < line.Length - 1 && File.Exists(Path.Combine(Engine.ClipsDir, line[..tab] + ".mp4")))
+                    if (tab > 0 && tab < line.Length - 1 && (File.Exists(Path.Combine(Engine.ClipsDir, line[..tab] + ".mp4")) || File.Exists(Path.Combine(Engine.RecordingsDir, line[..tab] + ".mp4"))))
                         map[line[..tab]] = line[(tab + 1)..];
                 }
         }

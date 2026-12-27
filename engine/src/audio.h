@@ -13,6 +13,8 @@
 // Steady state allocates nothing: the Media Foundation samples and buffers are created once per track and reused.
 // Any failure here only loses that track - it never stops the video.
 #pragma once
+#include <atomic>
+#include <cmath>
 #include <initguid.h>
 #include <windows.h>
 #include <mmdeviceapi.h>
@@ -108,6 +110,21 @@ static Config  g_cfg;
 static Track   g_tracks[MAX_TRACKS];
 static HANDLE  g_thread = nullptr, g_stopEv = nullptr, g_readyEv = nullptr;
 
+// Live "All sound" mix, only while a recording runs: the blocks every track encodes are also added up on one timeline
+// and encoded as an extra track (number MAX_TRACKS). Lives on the audio thread; g_mixWanted is the only outside touch.
+static std::atomic<bool> g_mixWanted{ false };
+struct Mixer {
+    enum { RING = FRAME * 128, WAIT = RATE * 4 / 10 };     // 2.7 s; a block goes out 0.4 s late, when every track has delivered
+    bool     on = false;
+    Track    enc;
+    int32_t* sum = nullptr;
+    int64_t  t0 = 0, sent = 0;                             // sent = samples already encoded
+    int64_t  next[MAX_TRACKS];
+    double   gain = 1.0;
+};
+static Mixer g_mix;
+static void mixAdd(int id, const int16_t* blk, int64_t t);
+
 static inline int64_t now100() {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
@@ -195,6 +212,7 @@ static void encodeBlock(Track& t, int id) {
     s->SetSampleTime((LONGLONG)t.blocks * kFrameTime);
     s->SetSampleDuration(kFrameTime);
     t.blocks++;
+    if (!t.collect && id < MAX_TRACKS && g_mix.on) mixAdd(id, t.blk, t.blkT);
     if (t.tHead - t.tTail >= 16) t.tTail++;                              // should never happen; keep the queue sane
     t.times[t.tHead++ % 16] = t.blkT;
     HRESULT hr = t.enc->ProcessInput(0, s, 0);
@@ -379,6 +397,58 @@ static void pump(Track& t, int id, bool paused) {
     }
 }
 
+// --- Live "All sound" mix -------------------------------------------------------------------------------------------
+static void mixAdd(int id, const int16_t* blk, int64_t t) {
+    int64_t at = (int64_t)llround((double)(t - g_mix.t0) * (double)RATE / 1e7);
+    if (g_mix.next[id] >= 0 && at - g_mix.next[id] < 480 && g_mix.next[id] - at < 480) at = g_mix.next[id];   // same stream: no seams
+    g_mix.next[id] = at + FRAME;
+    for (int i = 0; i < FRAME; i++) {
+        const int64_t p = at + i;
+        if (p < g_mix.sent || p >= g_mix.sent + Mixer::RING) continue;
+        int32_t* s = g_mix.sum + (p % Mixer::RING) * CH;
+        s[0] += blk[i * CH]; s[1] += blk[i * CH + 1];
+    }
+}
+
+static void mixStop() {
+    if (!g_mix.on) return;
+    closeTrack(g_mix.enc);
+    g_mix.on = false;
+}
+
+static void mixPump(bool paused) {
+    if (!g_mixWanted.load() || paused) { mixStop(); return; }
+    if (!g_mix.on) {
+        if (!g_mix.sum) g_mix.sum = (int32_t*)malloc(sizeof(int32_t) * Mixer::RING * CH);
+        if (!g_mix.sum || !createEncoder(g_mix.enc)) { closeTrack(g_mix.enc); g_mixWanted.store(false); return; }
+        memset(g_mix.sum, 0, sizeof(int32_t) * Mixer::RING * CH);
+        for (int64_t& n : g_mix.next) n = -1;
+        g_mix.t0 = now100(); g_mix.sent = 0; g_mix.gain = 1.0; g_mix.on = true;
+        return;
+    }
+    const int64_t due = (now100() - g_mix.t0) * RATE / 10000000 - Mixer::WAIT;
+    while (g_mix.sent + FRAME <= due) {
+        int32_t* s = g_mix.sum + (g_mix.sent % Mixer::RING) * CH;      // RING is a whole number of blocks
+        int32_t peak = 0;
+        for (int i = 0; i < FRAME * CH; i++) { const int32_t a = s[i] < 0 ? -s[i] : s[i]; if (a > peak) peak = a; }
+        // too loud together: turn down at once, come back up slowly (about 3 s for a halved level)
+        double want = peak > 32000 ? 32000.0 / peak : 1.0;
+        if (want > g_mix.gain + 0.004) want = g_mix.gain + 0.004;
+        for (int i = 0; i < FRAME; i++) {
+            const double k = i < 128 ? i / 128.0 : 1.0, g = g_mix.gain + (want - g_mix.gain) * k;
+            for (int c = 0; c < CH; c++) {
+                const double v = s[i * CH + c] * g;
+                g_mix.enc.blk[i * CH + c] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+            }
+        }
+        g_mix.gain = want;
+        memset(s, 0, BLOCK_BYTES * 2);
+        g_mix.enc.blkT = g_mix.t0 + g_mix.sent * 10000000 / RATE;
+        g_mix.sent += FRAME;
+        encodeBlock(g_mix.enc, MAX_TRACKS);
+    }
+}
+
 static DWORD WINAPI threadProc(void*) {
     const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
     const bool mf = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
@@ -401,8 +471,10 @@ static DWORD WINAPI threadProc(void*) {
         if (r == WAIT_OBJECT_0 || r == WAIT_FAILED) break;
         const bool paused = g_cfg.pauseEvent && WaitForSingleObject(g_cfg.pauseEvent, 0) == WAIT_OBJECT_0;
         for (int i = 0; i < MAX_TRACKS; i++) if (g_tracks[i].active && !g_tracks[i].failed) pump(g_tracks[i], i, paused);
+        if (mf) mixPump(paused);
         if (mf && GetTickCount64() - lastScan > 3000) { lastScan = GetTickCount64(); scanApps(); }
     }
+    mixStop();
     for (int i = 0; i < MAX_TRACKS; i++) closeTrack(g_tracks[i]);
     if (mm) AvRevertMmThreadCharacteristics(mm);
     if (mf) MFShutdown();

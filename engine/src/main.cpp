@@ -23,6 +23,7 @@
 #include <shellapi.h>
 #include <conio.h>
 #include <atomic>
+#include <string>
 #include <vector>
 #include <cstdio>
 #include <cstdint>
@@ -39,9 +40,11 @@
 #include "tier.h"
 #include "audio.h"
 #include "edit.h"
+int recoverRecordings();          // below; the tray program calls it
 #include "control.h"
 #include "notify.h"
 #include "diskring.h"
+#include "rec.h"
 #include "mf_encoder.h"
 #include "../../third_party/nv-codec-headers/nvEncodeAPI.h"
 
@@ -223,6 +226,8 @@ static uint64_t         g_slabBytes = 0;
 static DiskStore        g_disk;                 // the SSD buffer, when the ring lives on disk
 static bool             g_onDisk = false;
 static HANDLE           g_evSave = nullptr;
+static std::atomic<bool>     g_forceKey{false};      // a recording starts: make the next frame a keyframe
+static CRITICAL_SECTION g_bufFileLock;          // one reader of the SSD buffer file at a time (clip saver, recording)
 static HANDLE           g_evPause = nullptr;    // worker: set by the control window while nothing should be recorded
 static std::atomic<bool>     g_saveQuit{false};
 static std::atomic<uint64_t> a_clipsSaved{0}, a_clipsFailed{0};
@@ -913,6 +918,8 @@ static DWORD WINAPI captureThread(void*) {
         }
         first = false;
 
+        if (g_forceKey.exchange(false)) resumeIdr = true;
+
         // Wait for a free slot (only happens if the encoder falls behind)
         while (a_submitted.load() - a_completed.load() >= POOL) {
             a_slotStalls++;
@@ -1438,7 +1445,11 @@ static bool readReplay(uint64_t off, uint8_t* dst, uint32_t n, uint32_t* got) {
     const uint64_t fl = g_disk.flushed.load();
     if (off >= fl) return false;
     if (fl - off < n) n = (uint32_t)(fl - off);
-    if (!g_disk.readFile(off, dst, n)) return false;
+    if (n > DiskStore::BLOCK) n = (uint32_t)DiskStore::BLOCK;
+    EnterCriticalSection(&g_bufFileLock);
+    ok = g_disk.readFile(off, dst, n);
+    LeaveCriticalSection(&g_bufFileLock);
+    if (!ok) return false;
     *got = n;
     return true;
 }
@@ -1618,6 +1629,220 @@ static void saveClip() {
     swprintf(detail, 128, L"%d:%02d  \u00b7  %up %d fps  \u00b7  %.0f MB", whole / 60, whole % 60, g_encH, g_cfg.fps,
              (double)(dataStart + dataBytes) / 1048576.0);
     saveFeedback(true, detail);
+}
+
+// ----------------------------------------------------------------------------------------------
+// Full recordings (the Record button). The control window sets the "record" event; this thread then copies every packet
+// that reaches the replay buffer into a file (rec.h) until the event is cleared, the disk is nearly full, or the worker
+// ends. The replay buffer in between is at least 15 s deep, so a slow disk moment loses nothing.
+// ----------------------------------------------------------------------------------------------
+static const char* const kFileTracks[Mp4Mux::MAX_TRACKS] = { "", "All sound", aud::kLabels[0], aud::kLabels[1], aud::kLabels[2], aud::kLabels[3] };
+static wchar_t g_recResult[MAX_PATH] = L"";              // "1" or "0", then a line for the pop-up
+static HANDLE  g_evRec = nullptr, g_evRecActive = nullptr, g_evRecQuit = nullptr;
+static rec::Writer g_rec;
+static constexpr uint64_t REC_MIN_FREE = 1ull << 30;     // stop and save when less than this is left on the disk
+
+static inline int64_t nowT() { return (int64_t)((double)qpc() * 1e7 / (double)g_qpf); }
+
+static void recReport(bool ok, const wchar_t* text) {
+    char u[900] = "";
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, u + 2, sizeof u - 2, nullptr, nullptr);
+    if (n <= 0) u[2] = 0;
+    u[0] = ok ? '1' : '0'; u[1] = '\n';
+    writeSmallFile(g_recResult, u);
+}
+
+static void recDetail(const rec::Result& r, wchar_t* out, size_t cap) {
+    const int s = (int)(r.seconds + 0.5);
+    wchar_t len[32];
+    if (s >= 3600) swprintf(len, 32, L"%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    else swprintf(len, 32, L"%d:%02d", s / 60, s % 60);
+    const double mb = (double)r.bytes / 1048576.0;
+    if (mb >= 1000) swprintf(out, cap, L"%ls  \u00b7  %up %u fps  \u00b7  %.1f GB", len, r.height, r.fps, mb / 1024.0);
+    else swprintf(out, cap, L"%ls  \u00b7  %up %u fps  \u00b7  %.0f MB", len, r.height, r.fps, mb);
+}
+
+struct RecFiles { wchar_t dir[MAX_PATH], data[MAX_PATH], idx[MAX_PATH], final[MAX_PATH]; uint64_t maxBytes; };
+
+static uint64_t freeOn(const wchar_t* dir) {
+    ULARGE_INTEGER f{};
+    return GetDiskFreeSpaceExW(dir, &f, nullptr, nullptr) ? f.QuadPart : ~0ull;
+}
+
+// Picks the names and opens the working files. Returns a problem to show, or null.
+static const wchar_t* recOpen(RecFiles& f, const HevcParamSets& ps) {
+    wchar_t clips[MAX_PATH], source[64];
+    clipsFolder(clips);
+    if (wcslen(clips) > MAX_PATH - 110) return L"The clips folder's path is too long for recordings.";
+    swprintf(f.dir, MAX_PATH, L"%ls\\Recordings", clips);
+    SHCreateDirectoryExW(nullptr, f.dir, nullptr);
+    if (freeOn(f.dir) < REC_MIN_FREE * 2) return L"Not enough free space. Recording needs at least 2 GB.";
+    f.maxBytes = ~0ull;
+    wchar_t root[MAX_PATH], fs[32] = L"";
+    if (GetVolumePathNameW(f.dir, root, MAX_PATH) && GetVolumeInformationW(root, nullptr, 0, nullptr, nullptr, nullptr, fs, 32) &&
+        !wcsncmp(fs, L"FAT", 3)) f.maxBytes = 4000000000ull;                   // FAT32 cannot hold files over 4 GB
+    clipSourceName(source, 64);
+    SYSTEMTIME now; GetLocalTime(&now);
+    for (int n = 1; n < 100; n++) {
+        wchar_t base[MAX_PATH], more[16] = L"";
+        if (n > 1) swprintf(more, 16, L" (%d)", n);
+        swprintf(base, MAX_PATH, L"%ls\\%ls %04d-%02d-%02d %02d-%02d-%02d%ls", f.dir, source, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, more);
+        swprintf(f.final, MAX_PATH, L"%ls.mp4", base);
+        swprintf(f.data, MAX_PATH, L"%ls.recording", base);
+        swprintf(f.idx, MAX_PATH, L"%ls.recording-index", base);
+        if (GetFileAttributesW(f.final) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(f.data) == INVALID_FILE_ATTRIBUTES) break;
+    }
+    if (!g_rec.open(f.data, f.idx, g_encW, g_encH, (uint32_t)g_cfg.fps, ps)) return L"Could not create the file in your clips folder. Check it still exists in Papyrus.";
+    logf("  [record] started -> %ls\n", f.final);
+    return nullptr;
+}
+
+static bool recReadRange(uint64_t off, uint8_t* dst, uint32_t n) {
+    while (n) {
+        uint32_t got = 0;
+        if (!readReplay(off, dst, n, &got) || !got) return false;
+        off += got; dst += got; n -= got;
+    }
+    return true;
+}
+
+static DWORD WINAPI recordThread(void*) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    enum { BATCH = 256, PIECE = 1 << 20 };
+    static ReplayRing::Pkt batch[BATCH];
+    uint8_t* piece = nullptr;
+    static RecFiles files;
+    HANDLE hs[2] = { g_evRecQuit, g_evRec };
+    for (;;) {
+        if (WaitForMultipleObjects(2, hs, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
+        // Start at the next keyframe, asked for right now
+        if (!piece) piece = (uint8_t*)VirtualAlloc(nullptr, PIECE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!piece) break;
+        aud::g_mixWanted.store(true);
+        EnterCriticalSection(&g_replayLock);
+        uint64_t cur = g_replay.pktHead;
+        LeaveCriticalSection(&g_replayLock);
+        g_forceKey.store(true);
+        bool open = false, needKey = true, videoDone = false;
+        int64_t stopT = 0;
+        ULONGLONG stopTick = 0, spaceTick = GetTickCount64();
+        const wchar_t* why = nullptr;                    // why it ended by itself
+        const wchar_t* problem = nullptr;
+        for (;;) {
+            if (!stopT && (WaitForSingleObject(g_evRec, 0) != WAIT_OBJECT_0 || WaitForSingleObject(g_evRecQuit, 0) == WAIT_OBJECT_0)) {
+                stopT = nowT();                          // keep what was captured up to now; sound takes a moment to arrive
+                stopTick = GetTickCount64();
+            }
+            int n = 0;
+            bool lost = false;
+            HevcParamSets ps;
+            EnterCriticalSection(&g_replayLock);
+            if (cur < g_replay.pktTail) { lost = true; cur = g_replay.pktTail; }
+            while (n < BATCH && cur + (uint64_t)n < g_replay.pktHead) { batch[n] = g_replay.at(cur + (uint64_t)n); n++; }
+            if (!open) ps = g_ps;
+            LeaveCriticalSection(&g_replayLock);
+            if (lost && open) { needKey = true; logf("  [record] the disk was too slow: skipping to the next keyframe\n"); }
+            for (int i = 0; i < n && !problem; i++) {
+                const ReplayRing::Pkt& p = batch[i];
+                if (g_onDisk && g_disk.damaged(p.off)) { needKey = true; continue; }
+                if (p.track == 0) {
+                    if (stopT && p.t > stopT) videoDone = true;
+                    if (videoDone) continue;
+                    if (needKey && !p.key) continue;
+                    if (!open) {
+                        if (!ps.complete()) continue;
+                        problem = recOpen(files, ps);
+                        if (problem) break;
+                        open = true;
+                        SetEvent(g_evRecActive);
+                    }
+                    uint32_t at = p.size < (uint32_t)PIECE ? p.size : (uint32_t)PIECE;
+                    if (!recReadRange(p.off, piece, at)) { needKey = true; continue; }      // overwritten already: resume at a keyframe
+                    needKey = false;
+                    g_rec.beginVideo(p.key != 0, p.t);
+                    g_rec.put(piece, at);
+                    while (at < p.size) {
+                        const uint32_t part = p.size - at < (uint32_t)PIECE ? p.size - at : (uint32_t)PIECE;
+                        if (!recReadRange(p.off + at, piece, part)) { memset(piece, 0, part); needKey = true; }
+                        g_rec.put(piece, part);
+                        at += part;
+                    }
+                    g_rec.endVideo(p.key != 0, p.size);
+                } else if (open && !(stopT && p.t > stopT)) {
+                    // in the buffer: 1.. the separate tracks, last the live mix. In the file: 1 the mix, 2.. the separate tracks.
+                    const int ft = p.track == aud::MAX_TRACKS + 1 ? 1 : p.track + 1;
+                    if (p.size <= rec::Writer::AUDIO_MAX && recReadRange(p.off, piece, p.size))
+                        if (uint8_t* d = g_rec.audioSlot(ft, p.t, p.size)) memcpy(d, piece, p.size);
+                }
+            }
+            cur += (uint64_t)n;
+            if (problem) break;
+            if (g_rec.failed) { why = L"Stopped: the disk is full or was removed."; break; }
+            if (stopT && GetTickCount64() - stopTick >= 800 && n < BATCH) break;
+            if (!stopT && open && GetTickCount64() - spaceTick > 3000) {
+                spaceTick = GetTickCount64();
+                if (freeOn(files.dir) < REC_MIN_FREE) why = L"Stopped: the disk is almost full.";
+                else if (g_rec.bytes > files.maxBytes) why = L"Stopped at 4 GB: this drive (FAT32) can't hold bigger files.";
+                else if (g_rec.frames > (uint64_t)g_cfg.fps * 12 * 3600) why = L"Stopped at 12 hours, the longest one recording can be.";
+                if (why) break;
+            }
+            if (n < BATCH) WaitForSingleObject(g_evRecQuit, stopT ? 20 : 100);
+            if (stopT && n < BATCH) Sleep(20);
+        }
+        aud::g_mixWanted.store(false);
+        if (problem) { logf("  [record] could not start: %ls\n", problem); recReport(false, problem); }
+        else if (open) {
+            const int64_t t0 = qpc();
+            g_rec.flush();
+            g_rec.close();
+            rec::Result r;
+            std::string err;
+            if (rec::finish(files.data, files.idx, files.final, kFileTracks, r, err)) {
+                wchar_t d[128], text[300];
+                recDetail(r, d, 128);
+                if (why) swprintf(text, 300, L"%ls %ls", why, d); else wcscpy(text, d);
+                logf("  [record] saved %.1f s, %.1f MB, finished in %.0f ms (silent frames added %llu, sound frames dropped %llu)%s\n", r.seconds,
+                     (double)r.bytes / 1048576.0, qpcMs(qpc() - t0), (unsigned long long)g_rec.silentFrames, (unsigned long long)g_rec.droppedSound,
+                     why ? " - ended by itself" : "");
+                recReport(true, text);
+            } else {
+                logf("  [record] FAILED to finish: %s\n", err.c_str());
+                recReport(false, L"It could not be finished. Papyrus tries again the next time it starts.");
+            }
+            ResetEvent(g_evRecActive);
+        }
+        // Ended by itself: wait until the control window has noticed before a new one can start
+        while (WaitForSingleObject(g_evRec, 0) == WAIT_OBJECT_0 && WaitForSingleObject(g_evRecQuit, 50) != WAIT_OBJECT_0) {}
+        if (WaitForSingleObject(g_evRecQuit, 0) == WAIT_OBJECT_0) break;
+    }
+    return 0;
+}
+
+// Recordings a crash or power cut left unfinished: turn them into normal MP4s. Runs in the tray program at start-up and
+// after the recorder died. A recording that is still running is locked, so it is never touched. Returns how many it saved.
+int recoverRecordings() {
+    wchar_t clips[MAX_PATH], pattern[MAX_PATH];
+    clipsFolder(clips);
+    if (wcslen(clips) > MAX_PATH - 110) return 0;
+    swprintf(pattern, MAX_PATH, L"%ls\\Recordings\\*.recording", clips);
+    std::vector<std::wstring> found;
+    WIN32_FIND_DATAW fd;
+    HANDLE fh = FindFirstFileW(pattern, &fd);
+    if (fh == INVALID_HANDLE_VALUE) return 0;
+    do {
+        const std::wstring n = fd.cFileName;
+        if (n.size() > 10 && n.substr(n.size() - 10) == L".recording") found.push_back(std::wstring(clips) + L"\\Recordings\\" + n.substr(0, n.size() - 10));
+    } while (FindNextFileW(fh, &fd));
+    FindClose(fh);
+    int saved = 0;
+    for (const std::wstring& b : found) {
+        std::wstring out = b + L".mp4";
+        if (GetFileAttributesW(out.c_str()) != INVALID_FILE_ATTRIBUTES) out = b + L" (recovered).mp4";
+        rec::Result r;
+        std::string err;
+        if (rec::finish((b + L".recording").c_str(), (b + L".recording-index").c_str(), out.c_str(), kFileTracks, r, err)) saved++;
+    }
+    return saved;
 }
 
 static DWORD WINAPI saveThread(void*) {
@@ -2066,12 +2291,13 @@ int wmain(int argc, wchar_t** argv) {
         }
         const uint64_t maxVideo = (uint64_t)(g_cfg.clip + 6) * (uint64_t)g_cfg.fps;
         const uint64_t maxAudio = (uint64_t)(g_cfg.clip + 6) * 50;      // 46.9 AAC frames per second per track
-        const uint64_t maxPkts = maxVideo + maxAudio * aud::MAX_TRACKS;
+        const uint64_t maxPkts = maxVideo + maxAudio * (aud::MAX_TRACKS + 1);           // + the live mix while recording
         static_assert(aud::MAX_TRACKS + 2 <= Mp4Mux::MAX_TRACKS, "video + All sound + every recorded sound track must fit");
         if (!g_replay.init(slab, g_slabBytes, maxPkts, (int64_t)(g_cfg.clip + 2) * g_cfg.fps)) fatal("Could not allocate the replay index");
         if (!g_mp4.init(maxVideo, maxAudio, g_encW, g_encH, (uint32_t)g_cfg.fps)) fatal("Could not allocate the MP4 index tables");
         g_scratch = (uint8_t*)VirtualAlloc(nullptr, SCRATCH_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         InitializeCriticalSectionAndSpinCount(&g_replayLock, 2000);
+        InitializeCriticalSection(&g_bufFileLock);
         g_evSave = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     } else if (!g_cfg.discard) {
         g_file = CreateFileW(g_cfg.out, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
@@ -2144,8 +2370,8 @@ int wmain(int argc, wchar_t** argv) {
         hotkeyOk = g_cfg.noHotkey || RegisterHotKey(nullptr, 1, g_cfg.hkMods | MOD_NOREPEAT, g_cfg.hkVk) != 0;
         if (g_cfg.child) {
             char st[200];
-            if (g_encW != g_srcW || g_encH != g_srcH) snprintf(st, sizeof st, "Recording %ux%u (scaled down from %ux%u) at %d fps, %s.", g_encW, g_encH, g_srcW, g_srcH, g_cfg.fps, audioDesc);
-            else snprintf(st, sizeof st, "Recording %ux%u at %d fps, %s.", g_encW, g_encH, g_cfg.fps, audioDesc);
+            if (g_encW != g_srcW || g_encH != g_srcH) snprintf(st, sizeof st, "Capturing %ux%u (scaled down from %ux%u) at %d fps, %s.", g_encW, g_encH, g_srcW, g_srcH, g_cfg.fps, audioDesc);
+            else snprintf(st, sizeof st, "Capturing %ux%u at %d fps, %s.", g_encW, g_encH, g_cfg.fps, audioDesc);
             writeSmallFile(g_statPath, st);
         }
         if (!hotkeyOk)
@@ -2183,11 +2409,16 @@ int wmain(int argc, wchar_t** argv) {
     const int interval = g_cfg.replay ? 10 : 1;          // seconds between table rows
     bool autosaved = false;
     // Worker mode: the control window asks us to stop or save through named events, and we stop if it disappears.
-    HANDLE hCtlStop = nullptr, hCtlSave = nullptr, hParent = nullptr;
+    HANDLE hCtlStop = nullptr, hCtlSave = nullptr, hParent = nullptr, hRecord = nullptr;
     if (g_cfg.child) {
         hCtlStop = OpenEventW(SYNCHRONIZE, FALSE, ctl::kStopEvent);
         hCtlSave = OpenEventW(SYNCHRONIZE, FALSE, ctl::kSaveEvent);
         g_evPause = OpenEventW(SYNCHRONIZE, FALSE, ctl::kPauseEvent);
+        g_evRec = OpenEventW(SYNCHRONIZE, FALSE, ctl::kRecEvent);
+        g_evRecActive = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, ctl::kRecActiveEvent);
+        g_evRecQuit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        swprintf(g_recResult, MAX_PATH, L"%ls\\record-result.txt", dataDir);
+        if (g_cfg.replay && g_evRec && g_evRecActive && g_evRecQuit) hRecord = CreateThread(nullptr, 0, recordThread, nullptr, 0, nullptr);
         if (g_cfg.parentPid) hParent = OpenProcess(SYNCHRONIZE, FALSE, g_cfg.parentPid);
     }
     // Waits `ms`, handling the save hotkey meanwhile. Returns true when the capture thread has finished.
@@ -2301,6 +2532,10 @@ int wmain(int argc, wchar_t** argv) {
             if (g_mp4.overflow) logf("warning: %llu frames did not fit the MP4 index\n", (unsigned long long)g_mp4.overflow);
         }
         CloseHandle(g_file);
+    }
+    if (hRecord) {                                       // finish a running recording before anything it needs goes away
+        SetEvent(g_evRecQuit);
+        WaitForSingleObject(hRecord, 120000);
     }
     aud::stop();
     if (hSave) {

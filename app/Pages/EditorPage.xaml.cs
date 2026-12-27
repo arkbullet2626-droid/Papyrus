@@ -428,7 +428,7 @@ public sealed partial class EditorPage : Page
 
         // The choices as big cards: the original, and the size limits the clip is actually bigger than
         var choices = Exporter.Choices
-            .Where(c => c.LimitMb <= 0 || c.LimitMb < estimateMb)
+            .Where(c => c.LimitMb <= 0 || (c.LimitMb < estimateMb && Exporter.Fits(c.LimitMb, seconds)))     // hours don't fit in 10 MB
             .Select(c => (Glyph: c.LimitMb > 0 ? "\uE73F" : "\uE740", Title: c.Label, Detail: c.Detail, Tag: (object)c));
         var cards = Dialogs.OptionCards(choices, out var selected);
         var (clipRow, clipSwitch) = Dialogs.SwitchRow("Copy to the clipboard when done",
@@ -457,7 +457,8 @@ public sealed partial class EditorPage : Page
         EditorTitle.Visibility = Visibility.Collapsed;           // the progress takes its place
         ExportProgress.IsIndeterminate = true;
         ExportProgressText.Text = "Preparing...";
-        string temp = Path.Combine(Engine.DataDir, "export-temp", "clip.mp4");
+        // Big ones are prepared next to where they end up: the settings drive may not have the room, and moving is instant
+        string temp = estimateMb > 2000 ? Path.Combine(Exporter.ExportsDir, "papyrus-export-temp.mp4") : Path.Combine(Engine.DataDir, "export-temp", "clip.mp4");
         try
         {
             // 1. The clip as it is set up on screen (lossless, like Save)
@@ -602,12 +603,14 @@ internal static class RecycleBin
         string from = string.Concat(paths.Select(p => p + "\0")) + "\0";
         if (from.Length <= 1) return true;
         const uint FO_DELETE = 3;
-        const ushort FOF_SILENT = 0x0004, FOF_NOCONFIRMATION = 0x0010, FOF_ALLOWUNDO = 0x0040, FOF_NOERRORUI = 0x0400;
+        // FOF_WANTNUKEWARNING: a file too big for the Recycle Bin (a long recording) would be deleted for good, so Windows asks first
+        const ushort FOF_WANTNUKEWARNING = 0x4000, FOF_SILENT = 0x0004, FOF_NOCONFIRMATION = 0x0010, FOF_ALLOWUNDO = 0x0040, FOF_NOERRORUI = 0x0400;
         var op = new SHFILEOPSTRUCT
         {
             wFunc = FO_DELETE,
             pFrom = from,
-            fFlags = (ushort)(FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI),
+            hwnd = App.Window is { } win ? WinRT.Interop.WindowNative.GetWindowHandle(win) : IntPtr.Zero,
+            fFlags = (ushort)(FOF_WANTNUKEWARNING | FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI),
         };
         return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted;
     }

@@ -19,11 +19,18 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock Text="Clips" Style="{StaticResource PageTitleStyle}" TextWrapping="NoWrap" />
-            <ComboBox x:Name="GameBox" Grid.Column="1" MinWidth="130" MaxWidth="240" VerticalAlignment="Center" Visibility="Collapsed"
+            <ComboBox x:Name="KindBox" Grid.Column="1" MinWidth="120" VerticalAlignment="Center" Visibility="Collapsed" SelectedIndex="0"
+                      SelectionChanged="KindBox_SelectionChanged" AutomationProperties.Name="Show">
+                <ComboBoxItem Content="Everything" />
+                <ComboBoxItem Content="Clips" />
+                <ComboBoxItem Content="Recordings" />
+            </ComboBox>
+            <ComboBox x:Name="GameBox" Grid.Column="2" MinWidth="130" MaxWidth="240" VerticalAlignment="Center" Visibility="Collapsed"
                       SelectionChanged="GameBox_SelectionChanged" />
-            <Button Grid.Column="2" Click="OpenFolder_Click" VerticalAlignment="Center">
+            <Button Grid.Column="3" Click="OpenFolder_Click" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE838;" FontSize="14" />
                         <TextBlock Text="Open clips folder" />
@@ -84,7 +91,7 @@
                 <TextBlock x:Name="LocationText" Style="{StaticResource CaptionStyle}" Margin="0,0,0,8" />
                 <TextBlock x:Name="EmptyText" Visibility="Collapsed" TextWrapping="Wrap" MaxWidth="520" Margin="0,48,0,0"
                            HorizontalAlignment="Center" HorizontalTextAlignment="Center"
-                           Text="No clips yet. Click Start clipping, then press your save hotkey in a game. New clips show up here on their own." />
+                           Text="No clips yet. Click Start clipping, then press your save hotkey in a game, or click Record to keep everything until you stop. New clips and recordings show up here on their own." />
                 <VariableSizedWrapGrid x:Name="Cards" Orientation="Horizontal" ItemWidth="336" ItemHeight="266" Margin="0,0,0,24" />
             </StackPanel>
         </ScrollViewer>

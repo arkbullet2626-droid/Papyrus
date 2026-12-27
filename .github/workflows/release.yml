@@ -56,6 +56,39 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist\*.exe
 
+      # The tray program on its own: does Record wait for a game and cancel, and is a recording that was cut off repaired?
+      - name: Recording checks
+        if: github.ref != 'refs/heads/main'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          try { $f = Install-WindowsFeature Server-Media-Foundation; "CHECK media foundation: $($f.Success) restart $($f.RestartNeeded)" } catch { "CHECK media foundation: $_" }
+          Add-Type 'using System; using System.Runtime.InteropServices; public static class W { [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l); }'
+          $rec = "$env:USERPROFILE\Videos\Papyrus\Recordings"
+          New-Item -ItemType Directory -Force $rec | Out-Null
+          Copy-Item engine\tests\fixtures\cut-off.recording "$rec\Test Game 2026-12-27 12-00-00.recording"
+          Copy-Item engine\tests\fixtures\cut-off.recording-index "$rec\Test Game 2026-12-27 12-00-00.recording-index"
+          $state = "$env:LOCALAPPDATA\Opifex\Papyrus\state.txt"
+          $p = Start-Process dist\papyrus-engine.exe '--tray' -PassThru
+          Start-Sleep 4
+          "CHECK tray running: $(-not $p.HasExited) $($p.ExitCode)"
+          $h = [W]::FindWindowW('PapyrusControl', $null)
+          "CHECK window: $h"
+          "CHECK idle: $((Get-Content $state -ErrorAction SilentlyContinue) -join ' ; ')"
+          "CHECK recovered: $((Get-ChildItem $rec | ForEach-Object { $_.Name + ' ' + $_.Length }) -join ' ; ')"
+          [W]::PostMessageW($h, 0x800D, [IntPtr]1, [IntPtr]0) | Out-Null; Start-Sleep 2
+          "CHECK record pressed: $((Get-Content $state) -join ' ; ')"
+          [W]::PostMessageW($h, 0x800D, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep 2
+          "CHECK cancelled: $((Get-Content $state) -join ' ; ')"
+          # whole screen: this machine has no video encoder, so the recorder must fail with a message and Record must reset
+          Add-Content "$env:LOCALAPPDATA\Opifex\Papyrus\settings.ini" "[papyrus]`r`ncapture_mode=1"
+          [W]::PostMessageW($h, 0x800A, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep 1
+          [W]::PostMessageW($h, 0x800D, [IntPtr]1, [IntPtr]0) | Out-Null; Start-Sleep 8
+          "CHECK no encoder: $((Get-Content $state) -join ' ; ')"
+          Stop-Process $p -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:LOCALAPPDATA\Opifex\Papyrus\settings.ini" -ErrorAction SilentlyContinue
+          Get-Process Papyrus, papyrus-engine -ErrorAction SilentlyContinue | Stop-Process -Force
+
       # Screenshots of the setup wizard and the app in light and dark, for checking the look without a PC.
       - name: Screenshots
         if: github.ref != 'refs/heads/main'

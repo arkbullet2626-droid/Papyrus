@@ -1,31 +1,32 @@
 # Papyrus Privacy Policy
 
-Papyrus by Opifex Studios · Version 0.19.0 · Effective December 21, 2026
+Papyrus by Opifex Studios · Version 0.22.0 · Effective December 27, 2026
 Privacy contact: Rythm, support@opifexstudios.ca
 
 ## The short version
 
-- Papyrus records your game so you can save the last few seconds as a clip. Everything it records and saves stays on your PC. **Papyrus makes no internet connections at all, and we don't have servers that receive your data.**
+- Papyrus records your game so you can save the last few seconds as a clip, or a full recording when you ask for one. Everything it records and saves stays on your PC. **Papyrus makes no internet connections at all, and we don't have servers that receive your data.**
 - No accounts, no analytics, no usage stats, no crash reports, no update checks.
-- Nothing is kept unless you save it: Papyrus only holds the last few seconds (30 by default) and keeps overwriting them. A clip is written to your PC only when you press your save hotkey or click "Save clip now".
+- Nothing is kept unless you save it: while clipping, Papyrus only holds the last few seconds (30 by default) and keeps overwriting them. A clip is written to your PC only when you press your save hotkey or click "Save clip now". A full recording is written only between the moment you press Record and the moment it stops.
 - Papyrus never hooks into, injects into or reads the memory of your games.
 - Papyrus is open source, so anyone can check exactly what it does: github.com/arkbullet2626-droid/Papyrus
 
 ## What Papyrus records, and when
 
-Nothing is recorded until you click **Start clipping** (or turn on **Always on** in Settings). While clipping is on:
+Nothing is recorded until you click **Start clipping** or **Record**, press your record hotkey (Ctrl+Shift+F10 unless you change it), or turn on **Always on** in Settings. While clipping or recording is on:
 
 - **Picture:** in "Fullscreen games only" mode (the default), only the window of the fullscreen game you're playing, and only while it's open. In "Whole screen" mode, everything on your main monitor, including other apps, notifications and anything else visible.
 - **Sound:** only the game, Spotify and Discord, each on its own track, plus your **microphone** if you turn it on in Settings (it's off by default). No other app's sound is recorded.
   - **Discord sound includes the voices of the people you're talking to.** If you share clips, make sure the people in them are happy with that.
 - **The replay buffer:** the recording is kept only as the last few seconds (15 seconds to 2 minutes, your choice), compressed, and constantly overwritten. It's held in memory, or, if you choose "SSD" in Settings (or it's chosen automatically for long or 4K clips), in one hidden file that's deleted when clipping stops or Papyrus closes.
-- **Game names:** to name your clips (for example "Rocket League 2026-12-20 15-11-31"), Papyrus reads the name of the fullscreen program that's open. To pick out the game, Spotify and Discord, it looks at the names of running programs. This stays on your PC.
+- **Full recordings:** when you press **Record**, everything from then on is written to a file on your PC, with the same picture and sound as above, until you stop it. In "Fullscreen games only" mode it also stops by itself when the game closes. It stops by itself after 12 hours or when the disk is almost full. If your PC crashes while recording, Papyrus repairs the unfinished file the next time it starts.
+- **Game names:** to name your clips and recordings (for example "Rocket League 2026-12-20 15-11-31"), Papyrus reads the name of the fullscreen program that's open. To pick out the game, Spotify and Discord, it looks at the names of running programs. This stays on your PC.
 
 ## What stays on your PC
 
 Opifex Studios can't see any of these.
 
-- **Clips:** `Videos\Papyrus`, or another folder on your PC that you choose in Papyrus, as MP4 files. Exports go to an `Exports` folder inside it. They stay until you delete them. Uninstalling Papyrus never deletes them.
+- **Clips:** `Videos\Papyrus`, or another folder on your PC that you choose in Papyrus, as MP4 files. Full recordings go to a `Recordings` folder inside it, and exports to an `Exports` folder. They stay until you delete them. Uninstalling Papyrus never deletes them.
 - **Settings and logs:** `%LOCALAPPDATA%\Opifex\Papyrus`:
   - `settings.ini`: your choices in Papyrus.
   - `clip-games.txt`: which game a clip belongs to, for clips you've renamed in Papyrus.

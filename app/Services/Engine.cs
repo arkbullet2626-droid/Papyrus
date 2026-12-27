@@ -4,7 +4,9 @@ using System.Runtime.InteropServices;
 namespace Papyrus.Services;
 
 /// <summary>What the tray program reports about the replay buffer.</summary>
-public sealed record EngineState(bool Running, bool Armed, int State, string Status);
+/// <remarks>Rec: 0 no recording, 1 waiting to start, 2 recording, 3 being saved. RecSince: when it started (Unix ms).
+/// RecMsg: how the last one ended; RecMsgNo goes up by one each time.</remarks>
+public sealed record EngineState(bool Running, bool Armed, int State, string Status, int Rec = 0, long RecSince = 0, bool RecKeyOk = true, int RecMsgNo = 0, string RecMsg = "");
 
 /// <summary>The recorder settings, exactly as stored in settings.ini (shared with the tray program).</summary>
 public sealed class RecorderSettings
@@ -12,6 +14,8 @@ public sealed class RecorderSettings
     public bool AlwaysOn;
     public int HotkeyVk = 0x78;          // F9
     public int HotkeyMods = 2 | 4;       // Ctrl + Shift
+    public int RecordVk = 0x79;          // F10: start / stop recording
+    public int RecordMods = 2 | 4;
     public int ClipSeconds = 30;
     public int Fps = 120;
     public int QualityHeight = 2160;
@@ -31,7 +35,7 @@ public static class Engine
 {
     public const int ModAlt = 1, ModControl = 2, ModShift = 4;
     private const uint WM_APP = 0x8000;
-    private const uint MsgReload = WM_APP + 10, MsgArm = WM_APP + 11, MsgSave = WM_APP + 12;
+    private const uint MsgReload = WM_APP + 10, MsgArm = WM_APP + 11, MsgSave = WM_APP + 12, MsgRecord = WM_APP + 13;
 
     /// <summary>Where clips go unless the user picks another folder: Videos\Papyrus.</summary>
     public static string DefaultClipsDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Papyrus");
@@ -51,6 +55,11 @@ public static class Engine
             return s_clipsDir;
         }
     }
+    /// <summary>Full recordings go in their own folder inside the clips folder.</summary>
+    public static string RecordingsDir => Path.Combine(ClipsDir, "Recordings");
+    public static bool IsRecording(string path) =>
+        string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), "Recordings", StringComparison.OrdinalIgnoreCase);
+
     public static bool ClipsDirIsDefault => string.Equals(Path.GetFullPath(ClipsDir).TrimEnd('\\'), Path.GetFullPath(DefaultClipsDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Raised on the UI thread after the clips folder changes, so pages can follow it.</summary>
@@ -84,16 +93,25 @@ public static class Engine
         return null;
     }
 
-    /// <summary>Moves the clips (*.mp4) from one folder to another, skipping any whose name is already taken there.</summary>
+    /// <summary>Every clip and finished recording in a clips folder.</summary>
+    public static List<string> ClipFiles(string dir)
+    {
+        var all = new List<string>();
+        foreach (var d in new[] { dir, Path.Combine(dir, "Recordings") })
+            try { if (Directory.Exists(d)) all.AddRange(Directory.GetFiles(d, "*.mp4")); } catch { }
+        return all;
+    }
+
+    /// <summary>Moves the clips (*.mp4) and recordings from one folder to another, skipping any whose name is already taken there.</summary>
     public static (int Moved, int Skipped) MoveClips(string from, string to)
     {
         int moved = 0, skipped = 0;
-        if (!Directory.Exists(from)) return (0, 0);
-        foreach (var f in Directory.GetFiles(from, "*.mp4"))
+        foreach (var f in ClipFiles(from))
         {
-            string dest = Path.Combine(to, Path.GetFileName(f));
+            string dest = Path.Combine(to, Path.GetRelativePath(from, f));
             try
             {
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 if (File.Exists(dest)) { skipped++; continue; }
                 File.Move(f, dest);                         // across drives this copies, then deletes the original
                 moved++;
@@ -227,6 +245,7 @@ public static class Engine
 
     public static bool SetBuffer(bool on) => Post(MsgArm, on ? 1 : 0);
     public static bool SaveClipNow() => Post(MsgSave, 0);
+    public static bool SetRecording(bool on) => Post(MsgRecord, on ? 1 : 0);
     public static bool ReloadSettings() => Post(MsgReload, 0);
 
     public static void BringExistingWindowForward()
@@ -241,7 +260,10 @@ public static class Engine
     {
         bool running = Controller != IntPtr.Zero;
         bool armed = false;
-        int state = 0;
+        int state = 0, rec = 0, recMsgNo = 0;
+        long since = 0;
+        bool keyOk = true;
+        string recMsg = "";
         string status = running ? "" : "The Papyrus recorder is not running.";
         if (!running) return new EngineState(false, false, 0, status);
         try
@@ -260,11 +282,15 @@ public static class Engine
                     if (k == "armed") armed = v == "1";
                     else if (k == "state") int.TryParse(v, out state);
                     else if (k == "status") status = v;
+                    else if (k == "rec") int.TryParse(v, out rec);
+                    else if (k == "rec_since") long.TryParse(v, out since);
+                    else if (k == "rec_key") keyOk = v == "1";
+                    else if (k == "rec_msg" && v.IndexOf('|') is var bar and > 0) { int.TryParse(v[..bar], out recMsgNo); recMsg = v[(bar + 1)..]; }
                 }
             }
         }
         catch { /* being rewritten right now: next poll gets it */ }
-        return new EngineState(true, armed, state, status);
+        return new EngineState(true, armed, state, status, rec, since, keyOk, recMsgNo, recMsg);
     }
 
     // --- Settings --------------------------------------------------------------------------------------------
@@ -277,6 +303,8 @@ public static class Engine
             AlwaysOn = GetPrivateProfileIntW("papyrus", "always_on", 0, f) != 0,
             HotkeyVk = (int)GetPrivateProfileIntW("papyrus", "hotkey_vk", 0x78, f),
             HotkeyMods = (int)GetPrivateProfileIntW("papyrus", "hotkey_mods", ModControl | ModShift, f),
+            RecordVk = (int)GetPrivateProfileIntW("papyrus", "record_vk", 0x79, f),
+            RecordMods = (int)GetPrivateProfileIntW("papyrus", "record_mods", ModControl | ModShift, f),
             ClipSeconds = (int)GetPrivateProfileIntW("papyrus", "clip_seconds", 30, f),
             Fps = (int)GetPrivateProfileIntW("papyrus", "fps", 120, f),
             QualityHeight = (int)GetPrivateProfileIntW("papyrus", "quality_height", 2160, f),
@@ -288,6 +316,7 @@ public static class Engine
             BufferDir = ReadString("buffer_dir", f),
         };
         if (s.HotkeyVk == 0) { s.HotkeyVk = 0x78; s.HotkeyMods = ModControl | ModShift; }
+        if (s.RecordVk == 0) { s.RecordVk = 0x79; s.RecordMods = ModControl | ModShift; }
         return s;
     }
 
@@ -300,6 +329,8 @@ public static class Engine
         W("always_on", s.AlwaysOn ? 1 : 0);
         W("hotkey_vk", s.HotkeyVk);
         W("hotkey_mods", s.HotkeyMods);
+        W("record_vk", s.RecordVk);
+        W("record_mods", s.RecordMods);
         W("clip_seconds", s.ClipSeconds);
         W("fps", s.Fps);
         W("quality_height", s.QualityHeight);
@@ -379,9 +410,10 @@ public static class Engine
         int mbps = Ladder[row, col, 0];
         if (s.Codec == 1) mbps = Math.Max(1, mbps * 7 / 10);        // AV1: same look at about 70 % of the bitrate
         double slabMb = ((double)mbps * 1000000 / 8 + 80000) * (s.ClipSeconds + 2) * 1.15 / 1048576.0;
+        string perHour = $" A full recording takes about {mbps * 3600.0 / 8 / 1000:0} GB per hour.";
         string size = $"Records {(s.Codec == 1 ? "AV1" : "HEVC")} at {w}x{h}{(s.QualityHeight > sh ? " (your screen's own size)" : "")}, {s.Fps} fps, about {mbps} Mbps. ";
-        if (!BufferOnDisk(s, h)) return size + $"Buffer in memory: about {slabMb + 65:0} MB while clipping.";
+        if (!BufferOnDisk(s, h)) return size + $"Buffer in memory: about {slabMb + 65:0} MB while clipping." + perHour;
         double gbPerHour = mbps * 3600.0 / 8 / 1000;
-        return size + $"Buffer on the SSD: about 100 MB of memory, a {slabMb / 1024:0.0} GB file, and about {gbPerHour:0} GB written to the SSD per hour of clipping.";
+        return size + $"Buffer on the SSD: about 100 MB of memory, a {slabMb / 1024:0.0} GB file, and about {gbPerHour:0} GB written to the SSD per hour of clipping." + perHour;
     }
 }

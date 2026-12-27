@@ -51,6 +51,9 @@ public static class Exporter
         return profile;
     }
 
+    /// <summary>False when the size limit would leave too little for a watchable picture (long recordings).</summary>
+    public static bool Fits(int limitMb, double seconds) => limitMb * 1024.0 * 1024.0 * 8.0 * 0.92 / Math.Max(1.0, seconds) >= 450_000;
+
     public static string Describe(MediaEncodingProfile p) =>
         $"{p.Video.Width}x{p.Video.Height}, {p.Video.FrameRate.Numerator} fps, {p.Video.Bitrate / 1_000_000.0:0.0} Mbps";
 

@@ -29,7 +29,7 @@
                 <StackPanel Spacing="12">
                     <TextBlock Text="Clipping" Style="{StaticResource SectionTitleStyle}" />
                     <TextBlock Style="{StaticResource CaptionStyle}"
-                               Text="Start and stop clipping, the save hotkey, clip length, quality and frame rate are on the Clips page." />
+                               Text="Start and stop clipping, recording, the hotkeys, clip length, quality and frame rate are on the Clips page." />
                     <ToggleSwitch x:Name="AlwaysOnSwitch" Header="Always on: start Papyrus when Windows starts and start clipping"
                                   Toggled="Setting_Toggled" />
                     <ComboBox x:Name="CodecBox" Header="Video format" Width="340" SelectionChanged="CodecBox_SelectionChanged">
@@ -46,7 +46,7 @@
                     </ComboBox>
                     <TextBlock Style="{StaticResource CaptionStyle}"
                                Text="Automatic uses NVENC on NVIDIA cards and Windows' hardware encoder on AMD and Intel (their own AMF and Quick Sync, through Windows). Both run on the graphics card; the picture never leaves it." />
-                    <ComboBox x:Name="NotifyBox" Header="When a clip is saved" Width="340" SelectionChanged="NotifyBox_SelectionChanged">
+                    <ComboBox x:Name="NotifyBox" Header="When a clip or recording is saved" Width="340" SelectionChanged="NotifyBox_SelectionChanged">
                         <ComboBoxItem Content="Show a pop-up and play a sound" Tag="3" />
                         <ComboBoxItem Content="Show a pop-up only" Tag="2" />
                         <ComboBoxItem Content="Play a sound only" Tag="1" />

@@ -40,6 +40,7 @@ public sealed partial class ClipsPage : Page
         public bool ThumbLoaded;
         public string Duration = "";
         public string Game = "";
+        public bool Recording;                             // a full recording (Recordings folder), not a clip
     }
 
     private const string AllGames = "All games";
@@ -65,6 +66,7 @@ public sealed partial class ClipsPage : Page
     private List<Card> _all = new();                       // every clip, newest first; the grid shows the filtered part
     private string _game = AllGames;
     private bool _fillingGames;
+    private int _kind;                                     // 0 everything, 1 clips, 2 recordings
 
     private bool Selecting => _selected.Count > 0;
 
@@ -153,7 +155,7 @@ public sealed partial class ClipsPage : Page
             _watcher = new FileSystemWatcher(Engine.ClipsDir, "*.mp4")
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                IncludeSubdirectories = false,
+                IncludeSubdirectories = true,               // Recordings is a folder inside it
             };
             _watcher.Created += (_, _) => SyncSoon();
             _watcher.Deleted += (_, _) => SyncSoon();
@@ -177,8 +179,7 @@ public sealed partial class ClipsPage : Page
     {
         try
         {
-            if (!Directory.Exists(Engine.ClipsDir)) return new List<FileInfo>();
-            return new DirectoryInfo(Engine.ClipsDir).GetFiles("*.mp4")
+            return Engine.ClipFiles(Engine.ClipsDir).Select(p => new FileInfo(p))
                 .Where(f => string.Equals(f.Extension, ".mp4", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f => f.LastWriteTime).ToList();
         }
@@ -276,7 +277,10 @@ public sealed partial class ClipsPage : Page
     private List<Card> Arrange()
     {
         // the game list: most recently recorded first
-        var games = _all.Select(c => c.Game).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (_kind != 0 && !_all.Any(c => c.Recording)) { _kind = 0; KindBox.SelectedIndex = 0; }
+        KindBox.Visibility = _all.Any(c => c.Recording) ? Visibility.Visible : Visibility.Collapsed;
+        var ofKind = _kind == 0 ? _all : _all.Where(c => c.Recording == (_kind == 2)).ToList();
+        var games = ofKind.Select(c => c.Game).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (_game != AllGames && !games.Contains(_game, StringComparer.OrdinalIgnoreCase)) _game = AllGames;
         _fillingGames = true;
         var wanted = new List<string> { AllGames };
@@ -290,7 +294,7 @@ public sealed partial class ClipsPage : Page
         GameBox.Visibility = games.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         _fillingGames = false;
 
-        var shown = _game == AllGames ? _all : _all.Where(c => string.Equals(c.Game, _game, StringComparison.OrdinalIgnoreCase)).ToList();
+        var shown = _game == AllGames ? ofKind : ofKind.Where(c => string.Equals(c.Game, _game, StringComparison.OrdinalIgnoreCase)).ToList();
         for (int i = 0; i < shown.Count; i++)
         {
             var b = shown[i].Button;
@@ -306,6 +310,16 @@ public sealed partial class ClipsPage : Page
         _selected.RemoveWhere(p => !visible.Contains(p));
         UpdateSelectionLook();
         return shown;
+    }
+
+    private void KindBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (KindBox.SelectedIndex < 0 || KindBox.SelectedIndex == _kind) return;
+        _kind = KindBox.SelectedIndex;
+        _hoverTimer.Stop();
+        StopPreview();
+        var shown = Arrange();
+        _ = LoadThumbnailsAsync(shown, _generation);
     }
 
     private void GameBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -342,7 +356,10 @@ public sealed partial class ClipsPage : Page
                 var video = await file.Properties.GetVideoPropertiesAsync();
                 if (generation == _generation && video.Duration > TimeSpan.Zero)
                 {
-                    card.Duration = string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}", (int)video.Duration.TotalMinutes, video.Duration.Seconds);
+                    var len = video.Duration;
+                    card.Duration = len.TotalHours >= 1
+                        ? string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}:{2:00}", (int)len.TotalHours, len.Minutes, len.Seconds)
+                        : string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}", (int)len.TotalMinutes, len.Seconds);
                     SetDetail(card);
                 }
             }
@@ -352,13 +369,15 @@ public sealed partial class ClipsPage : Page
 
     private static void SetDetail(Card card)
     {
-        string basic = string.Format(CultureInfo.CurrentCulture, "{0:g}  ·  {1:0} MB", card.Written, card.Size / 1048576.0);
+        double mb = card.Size / 1048576.0;
+        string size = mb >= 1000 ? string.Format(CultureInfo.CurrentCulture, "{0:0.0} GB", mb / 1024) : string.Format(CultureInfo.CurrentCulture, "{0:0} MB", mb);
+        string basic = string.Format(CultureInfo.CurrentCulture, "{0:g}  ·  {1}", card.Written, size);
         card.Detail.Text = card.Duration.Length > 0 ? card.Duration + "  ·  " + basic : basic;
     }
 
     private Card BuildCard(FileInfo f)
     {
-        var card = new Card { Path = f.FullName, Written = f.LastWriteTime, Size = f.Length, Game = ClipGames.Of(f.FullName) };
+        var card = new Card { Path = f.FullName, Written = f.LastWriteTime, Size = f.Length, Game = ClipGames.Of(f.FullName), Recording = Engine.IsRecording(f.FullName) };
 
         card.Thumb = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         card.PreviewHost = new Grid { Height = 180, Background = new SolidColorBrush(Colors.Black), CornerRadius = new CornerRadius(6) };
@@ -381,6 +400,20 @@ public sealed partial class ClipsPage : Page
         };
         Canvas.SetZIndex(card.Badge, 10);
         card.PreviewHost.Children.Add(card.Badge);
+
+        if (card.Recording)
+        {
+            var tag = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            tag.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE6, 0x48, 0x48)), VerticalAlignment = VerticalAlignment.Center });
+            tag.Children.Add(new TextBlock { Text = "Recording", FontSize = 12, Foreground = Cream });
+            var tagBox = new Border
+            {
+                Child = tag, Padding = new Thickness(9, 3, 10, 4), CornerRadius = new CornerRadius(11), Margin = new Thickness(8), IsHitTestVisible = false,
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(190, 0, 0, 0)), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+            };
+            Canvas.SetZIndex(tagBox, 10);
+            card.PreviewHost.Children.Add(tagBox);
+        }
 
         var name = new TextBlock { Text = System.IO.Path.GetFileNameWithoutExtension(f.Name), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 8, 2, 0) };
         card.Detail = new TextBlock { Opacity = 0.65, FontSize = 12, Margin = new Thickness(2, 2, 2, 0) };
@@ -562,7 +595,10 @@ public sealed partial class ClipsPage : Page
     {
         var paths = SelectedInOrder();
         if (paths.Count == 0) return;
-        if (!ShellSelect.Show(Engine.ClipsDir, paths))
+        // clips and recordings live in different folders: one Explorer window for each
+        bool shown = true;
+        foreach (var folder in paths.GroupBy(p => System.IO.Path.GetDirectoryName(p) ?? Engine.ClipsDir)) shown &= ShellSelect.Show(folder.Key, folder.ToList());
+        if (!shown)
         {
             try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{paths[0]}\"") { UseShellExecute = true }); }
             catch (Exception ex) { App.Window?.ShowStatus(ex.Message, true); }

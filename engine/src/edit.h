@@ -13,10 +13,15 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <string>
 #include <map>
 #include <vector>
 #include "mp4.h"
+
+#ifndef PAPYRUS_LONG_MIX_SECONDS
+#define PAPYRUS_LONG_MIX_SECONDS 600.0       // longer mixes are made in parts (the tests use a shorter limit)
+#endif
 
 namespace edit {
 
@@ -228,6 +233,17 @@ static inline bool load(const PathChar* path, Clip& c, std::string& err) {
     return true;
 }
 
+// Reads one sample. Sound packets often sit back to back, so it only seeks when it has to (a seek throws the read
+// buffer away, which matters with the hundreds of thousands of packets in an hour-long recording).
+struct Reader {
+    FILE* f; uint64_t at = ~0ull;
+    bool get(uint64_t off, uint32_t size, uint8_t* dst) {
+        if (off != at && PAPYRUS_FSEEK(f, (long long)off, SEEK_SET)) return false;
+        at = off + size;
+        return fread(dst, 1, size, f) == size;
+    }
+};
+
 static inline double audioDurationMs(const InTrack& t) {
     const double samples = (double)t.sizes.size() * (double)Mp4Mux::AUDIO_FRAME - t.skipSamples;
     return t.emptyMs + (samples > 0 ? samples : 0) * 1000.0 / (double)Mp4Mux::AUDIO_RATE;
@@ -285,9 +301,10 @@ static inline bool extractAudio(const PathChar* in, const PathChar* dir, std::st
     Clip c;
     if (!load(in, c, err)) return false;
     std::vector<uint8_t> buf;
+    Reader rd{ c.f };
     for (size_t i = 1; i < c.tracks.size(); i++) {
         const InTrack& a = c.tracks[i];
-        if (a.sizes.empty()) continue;
+        if (a.sizes.empty() || !strcmp(a.name, "All sound")) continue;         // the app plays the separate tracks
         Mp4Mux m;
         if (!m.init(0, a.sizes.size(), 16, 16, 30)) { err = "out of memory"; return false; }
         uint64_t rel = 0;
@@ -311,10 +328,12 @@ static inline bool extractAudio(const PathChar* in, const PathChar* dir, std::st
         ok = ok && fwrite(hdr, 1, Mp4Mux::writeMdatHeader(hdr, rel), o) == Mp4Mux::MDAT_HDR_LEN;
         for (size_t k = 0; ok && k < a.sizes.size(); k++) {
             buf.resize(a.sizes[k]);
-            ok = !PAPYRUS_FSEEK(c.f, (long long)a.offs[k], SEEK_SET) && fread(buf.data(), 1, buf.size(), c.f) == buf.size() &&
+            ok = rd.get(a.offs[k], a.sizes[k], buf.data()) &&
                  fwrite(buf.data(), 1, buf.size(), o) == buf.size();
         }
         fclose(o);
+        for (Mp4Mux::Track& k : m.tr) { free(k.sizes); free(k.offs); free(k.sync); free(k.durs); }
+        free(m.moov);
         if (!ok) { err = "could not copy a sound track for the preview"; return false; }
     }
     return true;
@@ -330,20 +349,27 @@ static inline bool writePeaks(const PathChar* in, const PathChar* out, int bucke
     const double clipSeconds = videoTimes(c.tracks[0], frameTimes);
     for (size_t i = 1; i < c.tracks.size(); i++) {
         const InTrack& a = c.tracks[i];
-        std::vector<std::vector<uint8_t>> pk(a.sizes.size());
-        bool ok = true;
-        for (size_t k = 0; k < pk.size() && ok; k++) {
-            pk[k].resize(a.sizes[k]);
-            ok = !PAPYRUS_FSEEK(c.f, (long long)a.offs[k], SEEK_SET) && fread(pk[k].data(), 1, pk[k].size(), c.f) == pk[k].size();
-        }
-        std::vector<int16_t> pcm;
-        uint32_t missing = 0;
+        if (!strcmp(a.name, "All sound")) continue;                              // the editor does not show it
         std::vector<uint8_t> peak((size_t)buckets, 0);
-        if (ok && decode(pk, pcm, &missing)) {
-            const size_t frames = pcm.size() / 2;
-            for (size_t j = 0; j < frames; j++) {
+        // About a minute and a half at a time, so an hour-long recording needs no more memory than a clip. Every part
+        // starts one packet early, which gives the decoder its run-in.
+        const size_t PART = 4096;
+        Reader rd{ c.f };
+        for (size_t from = 0; from < a.sizes.size(); from += PART) {
+            const size_t first = from ? from - 1 : 0, last = from + PART < a.sizes.size() ? from + PART : a.sizes.size();
+            std::vector<std::vector<uint8_t>> pk(last - first);
+            bool ok = true;
+            for (size_t k = 0; k < pk.size() && ok; k++) {
+                pk[k].resize(a.sizes[first + k]);
+                ok = rd.get(a.offs[first + k], a.sizes[first + k], pk[k].data());
+            }
+            std::vector<int16_t> pcm;
+            uint32_t missing = 0;
+            if (!ok || !decode(pk, pcm, &missing)) break;
+            const size_t frames = pcm.size() / 2, lead = (from - first) * (size_t)Mp4Mux::AUDIO_FRAME;
+            for (size_t j = lead > missing ? lead - missing : 0; j < frames; j++) {
                 // where this sample plays on the clip's timeline
-                const double t = a.emptyMs / 1000.0 + ((double)j + missing - a.skipSamples) / (double)Mp4Mux::AUDIO_RATE;
+                const double t = a.emptyMs / 1000.0 + ((double)first * (double)Mp4Mux::AUDIO_FRAME + (double)j + missing - a.skipSamples) / (double)Mp4Mux::AUDIO_RATE;
                 if (t < 0 || t >= clipSeconds) continue;
                 const size_t b = (size_t)(t / clipSeconds * buckets);
                 int v = pcm[j * 2] < 0 ? -pcm[j * 2] : pcm[j * 2];
@@ -500,10 +526,95 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
         outs.push_back(std::move(o));
     }
 
+    // A long recording with every track left as it was: its own "All sound" track still fits, so it is cut like the others
+    // instead of decoding hours of sound and blending it again.
+    bool reused = false;
+    if (allSound && c.tracks.size() > 2 && !strcmp(c.tracks[1].name, "All sound") && movieEnd - movieStart > 180.0 &&
+        wants.size() == c.tracks.size() - 2) {
+        bool plain = true;
+        for (const Want& w : wants) if (w.e.gainPercent != 100 || (w.t0 > vStart + 0.1 && w.t0 > c.tracks[(size_t)w.src].emptyMs / 1000.0 + 0.1) || w.t0 < vStart - 0.1 ||
+                                        w.t1 > vEnd + 1.0 || (w.t1 < vEnd - 0.1 && w.t1 < audioDurationMs(c.tracks[(size_t)w.src]) / 1000.0 - 0.1)) plain = false;
+        const InTrack& a = c.tracks[1];
+        const double t0 = vStart > a.emptyMs / 1000.0 ? vStart : a.emptyMs / 1000.0, tEnd = audioDurationMs(a) / 1000.0, t1 = vEnd < tEnd ? vEnd : tEnd;
+        if (plain && t1 - t0 > 0.02) {
+            const int64_t p0 = (int64_t)((t0 - a.emptyMs / 1000.0) * R + 0.5) + a.skipSamples, p1 = (int64_t)((t1 - a.emptyMs / 1000.0) * R + 0.5) + a.skipSamples;
+            int64_t first = p0 / (int64_t)F, last = (p1 - 1) / (int64_t)F;
+            if (first > 0) first--;
+            if (last >= (int64_t)a.sizes.size()) last = (int64_t)a.sizes.size() - 1;
+            if (last >= first) {
+                OutAudio o;
+                o.src = 1; o.first = first; o.count = last - first + 1; o.gain = 100; o.name = a.name;
+                o.skip = o.skip0 = (uint32_t)(p0 - first * (int64_t)F);
+                o.play = (uint64_t)(p1 - p0);
+                o.emptyMs = (uint32_t)((t0 - movieStart) * 1000.0 + 0.5);
+                outs.insert(outs.begin(), std::move(o));
+                reused = true;
+            }
+        }
+    }
+
     // Blend the kept tracks into one: decode each, add them up where they belong on the new clip's timeline, encode once.
-    if (mixing || allSound) {
+    if (mixing || (allSound && !reused)) {
         if (!tools.decode || !tools.encode) { err = "mixing sound tracks is not available here"; return false; }
         const size_t total = (size_t)((movieEnd - movieStart) * R + 0.5);
+        OutAudio one;
+        one.src = outs.empty() ? 1 : outs[0].src; one.first = 0; one.count = 0; one.emptyMs = 0; one.gain = 100;
+        one.name = mixing ? "Mixed" : "All sound";
+        uint32_t delay = 0;
+        const bool inParts = total > (size_t)(PAPYRUS_LONG_MIX_SECONDS * R);
+        if (inParts) {
+            // Hours of sound: blend a minute and a half at a time. Pass 1 finds the loudest moment, pass 2 encodes. Each
+            // part is encoded with two extra blocks on both sides, which are thrown away, so the parts join without a seam.
+            const int64_t PART = 4096, PAD = 2, blocks = ((int64_t)total + (int64_t)F - 1) / (int64_t)F;
+            Reader rd{ c.f };
+            auto blend = [&](int64_t b0, int64_t b1, std::vector<int32_t>& sum) {
+                const int64_t m0 = b0 * (int64_t)F, m1 = b1 * (int64_t)F;
+                sum.assign((size_t)(m1 - m0) * 2, 0);
+                for (const OutAudio& o : outs) {
+                    const InTrack& a = c.tracks[(size_t)o.src];
+                    const int64_t at = (int64_t)(o.emptyMs / 1000.0 * R + 0.5);
+                    const int64_t from = m0 > at ? m0 : at, to = m1 < at + (int64_t)o.play ? m1 : at + (int64_t)o.play;
+                    if (from >= to) continue;
+                    const int64_t s0 = o.first * (int64_t)F + o.skip0 - at;                  // stored sample = mix sample + s0
+                    int64_t p0 = (from + s0) / (int64_t)F, p1 = (to - 1 + s0) / (int64_t)F;
+                    if (p0 > 0) p0--;
+                    if (p1 >= (int64_t)a.sizes.size()) p1 = (int64_t)a.sizes.size() - 1;
+                    if (p1 < p0) continue;
+                    std::vector<std::vector<uint8_t>> src((size_t)(p1 - p0 + 1));
+                    for (size_t k = 0; k < src.size(); k++) {
+                        src[k].resize(a.sizes[(size_t)p0 + k]);
+                        if (!rd.get(a.offs[(size_t)p0 + k], a.sizes[(size_t)p0 + k], src[k].data())) { err = "could not read the clip"; return false; }
+                    }
+                    std::vector<int16_t> pcm;
+                    uint32_t missing = 0;
+                    if (!tools.decode(src, pcm, &missing)) { err = "could not decode a sound track for mixing"; return false; }
+                    const int64_t have = (int64_t)(pcm.size() / 2);
+                    for (int64_t m = from; m < to; m++) {
+                        const int64_t d = m + s0 - p0 * (int64_t)F - missing;
+                        if (d < 0 || d >= have) continue;
+                        sum[(size_t)(m - m0) * 2] += (int32_t)pcm[(size_t)d * 2] * o.gain / 100;
+                        sum[(size_t)(m - m0) * 2 + 1] += (int32_t)pcm[(size_t)d * 2 + 1] * o.gain / 100;
+                    }
+                }
+                return true;
+            };
+            std::vector<int32_t> sum;
+            int64_t peak = 0;
+            for (int64_t b = 0; b < blocks; b += PART) {
+                if (!blend(b, b + PART < blocks ? b + PART : blocks, sum)) return false;
+                for (int32_t x : sum) { const int64_t ax = x < 0 ? -(int64_t)x : x; if (ax > peak) peak = ax; }
+            }
+            const double scale = peak > 32000 ? 32000.0 / (double)peak : 1.0;
+            for (int64_t b = 0; b < blocks; b += PART) {
+                const int64_t e = b + PART < blocks ? b + PART : blocks, lead = b ? PAD : 0;
+                if (!blend(b - lead, e + PAD, sum)) return false;
+                std::vector<int16_t> pcm(sum.size());
+                for (size_t i = 0; i < sum.size(); i++) pcm[i] = (int16_t)(sum[i] * scale);
+                std::vector<std::vector<uint8_t>> pk;
+                if (!tools.encode(pcm, pk, &delay) || delay || (int64_t)pk.size() < lead + e - b) { err = "could not encode the mixed sound track"; return false; }
+                for (int64_t k = 0; k < e - b; k++) one.re.push_back(std::move(pk[(size_t)(lead + k)]));
+            }
+        } else {
         std::vector<int32_t> sum(total * 2, 0);
         for (const OutAudio& o : outs) {
             const InTrack& a = c.tracks[(size_t)o.src];
@@ -536,11 +647,8 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
             const double x = sum[i] * scale;
             mixed[i] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
         }
-        OutAudio one;
-        one.src = outs.empty() ? 1 : outs[0].src; one.first = 0; one.count = 0; one.emptyMs = 0; one.gain = 100;
-        one.name = mixing ? "Mixed" : "All sound";
-        uint32_t delay = 0;
         if (!tools.encode(mixed, one.re, &delay) || one.re.empty()) { err = "could not encode the mixed sound track"; return false; }
+        }
         one.skip = one.skip0 = delay;
         one.play = total;
         if (mixing) outs.clear();
@@ -563,7 +671,7 @@ static inline bool trim(const PathChar* in, const PathChar* out, int64_t startMs
         }
         return false;
     };
-    auto origKey = [&](int64_t i) { for (uint32_t s : v.sync) if ((int64_t)s - 1 == i) return true; return false; };
+    auto origKey = [&](int64_t i) { return std::binary_search(v.sync.begin(), v.sync.end(), (uint32_t)(i + 1)); };
     for (int64_t i = 0; i < nLead; i++) video.push_back({ true, i, 1000, blackKey(i) });
     for (int64_t f = key; f < fs; f++) video.push_back({ false, f, 1, origKey(f) });
     for (int64_t f = fs; f < fe; f++) {

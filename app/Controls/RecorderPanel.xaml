@@ -17,25 +17,33 @@
             <Grid ColumnSpacing="14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button x:Name="StartButton" MinWidth="160" Height="40" CornerRadius="20" Padding="18,0"
+                <Button x:Name="StartButton" MinWidth="154" Height="40" CornerRadius="20" Padding="18,0"
                         Click="StartButton_Click" Style="{StaticResource AccentButtonStyle}">
                     <StackPanel Orientation="Horizontal" Spacing="9">
                         <FontIcon x:Name="StartIcon" Glyph="&#xE7C8;" FontSize="13" VerticalAlignment="Center" />
                         <TextBlock x:Name="StartText" Text="Start clipping" FontWeight="SemiBold" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                <Button x:Name="RecordButton" Grid.Column="1" MinWidth="112" Height="40" CornerRadius="20" Padding="16,0" Margin="-4,0,0,0"
+                        Click="RecordButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                        <Border x:Name="RecordDot" Width="12" Height="12" CornerRadius="6" Background="#E64848" VerticalAlignment="Center" />
+                        <TextBlock x:Name="RecordText" Text="Record" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Ellipse x:Name="StateDot" Width="9" Height="9" Fill="#8A8D93" VerticalAlignment="Center" />
                         <TextBlock x:Name="StateText" Text="Clipping is off" FontWeight="SemiBold" />
                     </StackPanel>
                     <TextBlock x:Name="StatusText" Style="{StaticResource CaptionStyle}" Margin="17,0,0,0" MaxLines="2" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <Button x:Name="SaveNowButton" Grid.Column="2" Height="36" Padding="14,0" CornerRadius="18"
+                <Button x:Name="SaveNowButton" Grid.Column="3" Height="36" Padding="14,0" CornerRadius="18"
                         Click="SaveNow_Click" VerticalAlignment="Center"
                         AutomationProperties.Name="Save clip now" ToolTipService.ToolTip="Save the last moments as a clip">
                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -43,13 +51,13 @@
                         <TextBlock x:Name="SaveNowText" Text="Save clip now" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="LockButton" Grid.Column="3" Width="36" Height="36" Padding="0" CornerRadius="18"
+                <Button x:Name="LockButton" Grid.Column="4" Width="36" Height="36" Padding="0" CornerRadius="18"
                         Click="LockButton_Click" VerticalAlignment="Center">
                     <FontIcon x:Name="LockIcon" Glyph="&#xE785;" FontSize="14" />
                 </Button>
             </Grid>
 
-            <!-- How to record: one row of five when there's room, otherwise 3 + 2 or 2 + 2 + 1 (RecorderPanel.xaml.cs) -->
+            <!-- How to record: one row of six when there's room, otherwise 3 + 3 or 2 + 2 + 2 (RecorderPanel.xaml.cs) -->
             <Grid x:Name="TilesGrid" Grid.Row="1" ColumnSpacing="10" RowSpacing="8" SizeChanged="TilesGrid_SizeChanged">
                 <StackPanel x:Name="TileMode" Spacing="5">
                     <StackPanel Orientation="Horizontal" Spacing="6" Margin="4,0,0,0">
@@ -71,6 +79,16 @@
                             Click="HotkeyButton_Click" KeyDown="HotkeyButton_KeyDown" LostFocus="HotkeyButton_LostFocus"
                             AutomationProperties.Name="Save hotkey"
                             ToolTipService.ToolTip="Click, then press the key or keys you want. Esc cancels." />
+                </StackPanel>
+                <StackPanel x:Name="TileRecord" Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="4,0,0,0">
+                        <FontIcon Glyph="&#xE765;" FontSize="13" Foreground="{ThemeResource PapyrusAccentBrush}" />
+                        <TextBlock Text="Record hotkey" Style="{StaticResource TileLabelStyle}" FontSize="12" />
+                    </StackPanel>
+                    <Button x:Name="RecordKeyButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Height="32" Padding="14,0" CornerRadius="16"
+                            Click="HotkeyButton_Click" KeyDown="HotkeyButton_KeyDown" LostFocus="HotkeyButton_LostFocus"
+                            AutomationProperties.Name="Record hotkey"
+                            ToolTipService.ToolTip="Starts and stops a recording. Click, then press the key or keys you want. Esc cancels." />
                 </StackPanel>
                 <StackPanel x:Name="TileLength" Spacing="5">
                     <StackPanel Orientation="Horizontal" Spacing="6" Margin="4,0,0,0">

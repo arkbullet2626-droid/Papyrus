@@ -36,8 +36,12 @@ public static class ClipsFolder
             return;
         }
 
-        int count = 0;
-        try { if (Directory.Exists(oldDir)) count = Directory.GetFiles(oldDir, "*.mp4").Length; } catch { }
+        if (Engine.ReadState().Rec >= 2)
+        {
+            App.Window?.ShowStatus("Stop the recording first, then change the folder.", true);
+            return;
+        }
+        int count = Engine.ClipFiles(oldDir).Count;
         bool move = false;
         if (count > 0)
         {

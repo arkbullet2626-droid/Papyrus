@@ -24,17 +24,20 @@ namespace ctl {
 static const wchar_t* const kStopEvent = L"Local\\Papyrus.Worker.Stop";
 static const wchar_t* const kSaveEvent = L"Local\\Papyrus.Worker.Save";
 static const wchar_t* const kPauseEvent = L"Local\\Papyrus.Worker.Pause";   // set = do not record right now
+static const wchar_t* const kRecEvent = L"Local\\Papyrus.Worker.Record";          // set = a full recording should run
+static const wchar_t* const kRecActiveEvent = L"Local\\Papyrus.Worker.Recording";   // set by the worker while a recording file is open
 static const wchar_t* const kWndClass  = L"PapyrusControl";
 static const wchar_t* const kMutex     = L"PapyrusControllerMutex";
 
-enum { IDC_TOGGLE = 101, IDC_ALWAYS, IDC_SAVE, IDC_OPEN, IDC_HOTKEY, IDC_LEN, IDC_FPS, IDC_QUAL, IDC_MODE, IDC_MIC, IDM_SHOW = 201, IDM_EXIT, IDM_FOLDER };
-enum { WM_TRAY = WM_APP + 1, WM_SHOWME = WM_APP + 2, TIMER_WATCH = 1 };
-enum { WM_CTL_RELOAD = WM_APP + 10, WM_CTL_ARM = WM_APP + 11, WM_CTL_SAVE = WM_APP + 12 };   // from the Papyrus app
+enum { IDC_TOGGLE = 101, IDC_ALWAYS, IDC_SAVE, IDC_OPEN, IDC_HOTKEY, IDC_LEN, IDC_FPS, IDC_QUAL, IDC_MODE, IDC_MIC, IDM_SHOW = 201, IDM_EXIT, IDM_FOLDER, IDM_RECORD };
+enum { WM_TRAY = WM_APP + 1, WM_SHOWME = WM_APP + 2, WM_RECOVERED = WM_APP + 3, TIMER_WATCH = 1 };
+enum { WM_CTL_RELOAD = WM_APP + 10, WM_CTL_ARM = WM_APP + 11, WM_CTL_SAVE = WM_APP + 12, WM_CTL_RECORD = WM_APP + 13 };   // from the Papyrus app
 
 static HWND   g_wnd, g_toggle, g_always, g_save, g_open, g_status, g_hotkey, g_len, g_fps, g_qual, g_est, g_mode, g_micBox;
 
 // Settings (settings.ini)
 static UINT s_vk = VK_F9, s_mods = MOD_CONTROL | MOD_SHIFT;
+static UINT s_rvk = VK_F10, s_rmods = MOD_CONTROL | MOD_SHIFT;      // start / stop recording
 static int  s_clip = 30, s_fps = 120, s_height = 2160;
 static bool s_mic = false;              // record the microphone as its own track
 static int  s_buffer = 0;               // replay buffer storage: 0 automatic, 1 memory, 2 SSD
@@ -50,7 +53,16 @@ static HANDLE g_evPause;
 static HICON  g_icoWait;
 static int    g_trayState = -1;
 enum { PAUSE_STOP_AFTER_MS = 5 * 60 * 1000 };   // paused this long -> shut the recorder down and free its memory
-static bool g_hotkeyOk;
+static bool g_hotkeyOk, g_recKeyOk;
+// Full recordings: g_rec = the user wants one; g_recActive = the worker has the file open (still true while it finishes).
+static bool g_rec, g_recActive, g_recKeep, g_restart;     // g_restart = settings changed meanwhile, apply them afterwards
+static long long g_recSince;                             // when it started (Unix milliseconds), for the app's clock
+static ULONGLONG g_lostSince;                            // the recorded game's window has been gone since then
+static int    g_workerMode;                              // capture mode the running worker was started with
+static HANDLE g_evRec, g_evRecActive;
+static wchar_t g_recMsg[200];                            // how the last recording ended, for the app
+static int    g_recMsgNo;
+static wchar_t g_recFile[MAX_PATH];                      // record-result.txt, written by the worker when a recording ends
 static wchar_t g_workerLine[200];
 static const int kClips[] = { 15, 30, 60, 90, 120 };
 static const wchar_t* const kClipNames[] = { L"15 seconds", L"30 seconds", L"1 minute", L"1.5 minutes", L"2 minutes" };
@@ -134,7 +146,7 @@ static void makeTrayIcons() {
 
 static bool workerOn() { return g_worker != nullptr; }
 
-static void hotkeyName(wchar_t* out, int cap) {
+static void keyName(UINT s_vk, UINT s_mods, wchar_t* out, int cap) {
     out[0] = 0;
     if (s_mods & MOD_CONTROL) wcscat(out, L"Ctrl+");
     if (s_mods & MOD_ALT) wcscat(out, L"Alt+");
@@ -145,6 +157,7 @@ static void hotkeyName(wchar_t* out, int cap) {
     else if (!GetKeyNameTextW((LONG)(MapVirtualKeyW(s_vk, MAPVK_VK_TO_VSC) << 16), key, 32)) swprintf(key, 32, L"key %u", s_vk);
     wcsncat(out, key, cap - (int)wcslen(out) - 1);
 }
+static void hotkeyName(wchar_t* out, int cap) { keyName(s_vk, s_mods, out, cap); }
 
 static void clipName(wchar_t* out, int cap) {
     if (s_clip < 60) swprintf(out, cap, L"%d seconds", s_clip);
@@ -156,6 +169,9 @@ static void clipName(wchar_t* out, int cap) {
 static void loadSettings() {
     s_vk = GetPrivateProfileIntW(L"papyrus", L"hotkey_vk", VK_F9, g_ini);
     s_mods = GetPrivateProfileIntW(L"papyrus", L"hotkey_mods", MOD_CONTROL | MOD_SHIFT, g_ini) & (MOD_CONTROL | MOD_ALT | MOD_SHIFT);
+    s_rvk = GetPrivateProfileIntW(L"papyrus", L"record_vk", VK_F10, g_ini);
+    s_rmods = GetPrivateProfileIntW(L"papyrus", L"record_mods", MOD_CONTROL | MOD_SHIFT, g_ini) & (MOD_CONTROL | MOD_ALT | MOD_SHIFT);
+    if (!s_rvk) { s_rvk = VK_F10; s_rmods = MOD_CONTROL | MOD_SHIFT; }
     s_clip = (int)GetPrivateProfileIntW(L"papyrus", L"clip_seconds", 30, g_ini);
     s_fps = (int)GetPrivateProfileIntW(L"papyrus", L"fps", 120, g_ini);
     s_height = (int)GetPrivateProfileIntW(L"papyrus", L"quality_height", 2160, g_ini);
@@ -187,6 +203,12 @@ static void registerHotkey(bool on) {
     g_hotkeyOk = on && RegisterHotKey(g_wnd, 1, s_mods | MOD_NOREPEAT, s_vk) != 0;
 }
 
+// The record hotkey works whenever Papyrus runs, also while clipping is off.
+static void registerRecordKey() {
+    UnregisterHotKey(g_wnd, 2);
+    g_recKeyOk = !(s_rvk == s_vk && s_rmods == s_mods) && RegisterHotKey(g_wnd, 2, s_rmods | MOD_NOREPEAT, s_rvk) != 0;
+}
+
 // "Records at 2560x1440, 120 fps ... about 295 MB" - shown before the user turns the buffer on.
 static void updateEstimate() {
     const uint32_t sw = (uint32_t)GetSystemMetrics(SM_CXSCREEN), sh = (uint32_t)GetSystemMetrics(SM_CYSCREEN);
@@ -215,23 +237,26 @@ static void readSmallFile(const wchar_t* path, wchar_t* out, int cap) {
 }
 
 static void setTray(DWORD action) {
-    const int state = !g_armed ? 0 : (workerOn() && !g_paused) ? 2 : 1;
+    const int state = g_recActive ? 3 : !(g_armed || g_rec) ? 0 : (workerOn() && !g_paused) ? 2 : 1;
     if (action == NIM_MODIFY && state == g_trayState) return;
     g_trayState = state;
-    g_nid.hIcon = state == 2 ? g_icoOn : state == 1 ? g_icoWait : g_icoOff;
-    swprintf(g_nid.szTip, 128, L"Papyrus - replay buffer %ls", state == 2 ? L"ON, recording" : state == 1 ? L"ON, waiting for a fullscreen game" : L"OFF");
+    g_nid.hIcon = state >= 2 ? g_icoOn : state == 1 ? g_icoWait : g_icoOff;
+    if (state == 3) wcscpy(g_nid.szTip, L"Papyrus - recording to a file");
+    else swprintf(g_nid.szTip, 128, L"Papyrus - replay buffer %ls", state == 2 ? L"ON, recording" : state == 1 ? L"ON, waiting for a fullscreen game" : L"OFF");
     g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
     Shell_NotifyIconW(action, &g_nid);
 }
 
 // Tells the Papyrus app what is going on: armed, tray state (0 off, 1 waiting, 2 recording) and the status line.
 static void writeState() {
-    static wchar_t last[520] = L"";
-    wchar_t text[520];
-    swprintf(text, 520, L"armed=%d\nstate=%d\nstatus=%ls\n", g_armed ? 1 : 0, !g_armed ? 0 : (workerOn() && !g_paused) ? 2 : 1, g_lastStatus);
+    static wchar_t last[860] = L"";
+    wchar_t text[860];
+    const int rec = g_recActive ? (g_rec ? 2 : 3) : g_rec ? 1 : 0;      // 0 off, 1 waiting to start, 2 recording, 3 saving
+    swprintf(text, 860, L"armed=%d\nstate=%d\nrec=%d\nrec_since=%lld\nrec_key=%d\nrec_msg=%d|%ls\nstatus=%ls\n", g_armed ? 1 : 0, !g_armed ? 0 : (workerOn() && !g_paused) ? 2 : 1,
+             rec, rec >= 2 ? g_recSince : 0LL, g_recKeyOk ? 1 : 0, g_recMsgNo, g_recMsg, g_lastStatus);
     if (!wcscmp(text, last)) return;
     wcscpy(last, text);
-    char utf8[1600];
+    char utf8[2600];
     const int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8, sizeof utf8, nullptr, nullptr);
     if (n <= 1) return;
     HANDLE f = CreateFileW(g_state, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, 0, nullptr);
@@ -245,7 +270,7 @@ static void updateUi(const wchar_t* status) {
     SetWindowTextW(g_toggle, g_armed ? L"Replay buffer is ON      (click to turn off)" : L"Replay buffer is OFF      (click to turn on)");
     SendMessageW(g_toggle, BM_SETCHECK, g_armed ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_always, BM_SETCHECK, g_alwaysOn ? BST_CHECKED : BST_UNCHECKED, 0);
-    EnableWindow(g_save, workerOn());
+    EnableWindow(g_save, workerOn() && g_armed);
     if (status && wcscmp(status, g_lastStatus) != 0) {
         wcsncpy(g_lastStatus, status, 399);
         SetWindowTextW(g_status, status);
@@ -256,8 +281,23 @@ static void updateUi(const wchar_t* status) {
 
 // The status line for the current state.
 static void refreshStatus() {
-    if (!g_armed) { updateUi(L"The replay buffer is off. Nothing is being recorded."); return; }
     wchar_t hk[64], len[32], save[200], t[400];
+    if (g_recActive || g_rec) {
+        wchar_t rk[64];
+        keyName(s_rvk, s_rmods, rk, 64);
+        if (g_recActive && !g_rec) { updateUi(L"Saving the recording..."); return; }
+        if (!g_recActive) {
+            updateUi(workerOn() && !g_paused ? L"Starting the recording..." : L"The recording starts as soon as a fullscreen game is open.");
+            return;
+        }
+        if (g_recKeyOk) swprintf(t, 400, L"Recording to a file. Press %ls to stop and save.", rk);
+        else swprintf(t, 400, L"Recording to a file. Click Stop to save it.");
+        if (g_restart) wcscat(t, L" New settings apply after that.");
+        else if (g_armed && g_hotkeyOk) { hotkeyName(hk, 64); wcscat(t, L" "); wcscat(t, hk); wcscat(t, L" still saves clips."); }
+        updateUi(t);
+        return;
+    }
+    if (!g_armed) { updateUi(L"The replay buffer is off. Nothing is being recorded."); return; }
     hotkeyName(hk, 64);
     clipName(len, 32);
     if (g_hotkeyOk) swprintf(save, 200, L"Press %ls to save the last %ls.", hk, len);
@@ -355,12 +395,68 @@ static bool fullscreenAppRunning() {
     return false;
 }
 
+// A pop-up and/or a beep, as chosen in Settings.
+static void tell(const wchar_t* title, const wchar_t* detail, bool bad) {
+    const int mode = (int)GetPrivateProfileIntW(L"papyrus", L"save_notify", 3, g_ini);
+    note::loadTheme(g_ini);
+    const bool shown = (mode & 2) && note::show(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), title, detail, bad);
+    if ((mode & 1) || ((mode & 2) && !shown)) Beep(bad ? 300 : 1000, bad ? 150 : 80);
+}
+
+static void endRecording() { g_rec = false; ResetEvent(g_evRec); }
+
+static DWORD WINAPI recoverThread(void*) {
+    if (const int n = recoverRecordings()) PostMessageW(g_wnd, WM_RECOVERED, (WPARAM)n, 0);
+    return 0;
+}
+static void recoverSoon() { if (HANDLE h = CreateThread(nullptr, 0, recoverThread, nullptr, 0, nullptr)) CloseHandle(h); }
+
+// Follows what the worker does with a recording: notices that it started, and that it ended (and how).
+static void recPoll() {
+    if (WaitForSingleObject(g_evRecActive, 0) == WAIT_OBJECT_0) {
+        if (g_recActive) return;
+        g_recActive = true;
+        g_lostSince = 0;
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        g_recSince = (long long)((((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime) / 10000ull) - 11644473600000ll;
+        if (g_rec) {
+            wchar_t rk[64], t[120];
+            keyName(s_rvk, s_rmods, rk, 64);
+            if (g_recKeyOk) swprintf(t, 120, L"%ls stops and saves it.", rk);
+            else wcscpy(t, L"Stop it in Papyrus or from the tray icon.");
+            tell(L"Recording started", t, false);
+        }
+        return;
+    }
+    wchar_t r[400];
+    readSmallFile(g_recFile, r, 400);
+    if (r[0]) {
+        DeleteFileW(g_recFile);
+        g_recActive = false;
+        if (!g_recKeep) endRecording();
+        const wchar_t* text = r[1] ? r + 2 : L"";
+        swprintf(g_recMsg, 200, L"%ls%ls", r[0] == L'1' ? L"Recording saved. " : L"Recording problem: ", text);
+        g_recMsgNo++;
+        tell(r[0] == L'1' ? L"Recording saved" : L"Recording problem", text, r[0] != L'1');
+    } else if (g_recActive && !workerOn()) {                 // the worker died: the tray program finishes the file
+        g_recActive = false;
+        endRecording();
+        recoverSoon();
+    }
+}
+
 static bool startWorker() {
     if (workerOn()) return true;
     ResetEvent(g_evStop);
     ResetEvent(g_evSave);
     ResetEvent(g_evPause);
+    ResetEvent(g_evRecActive);
+    if (!g_rec) ResetEvent(g_evRec);
     g_paused = false;
+    g_lostSince = 0;
+    g_restart = false;
+    g_workerMode = s_mode;
     DeleteFileW(g_err);
     DeleteFileW(g_stat);
     // In fullscreen-only mode the game's own sound goes on a separate track from everything else.
@@ -391,6 +487,7 @@ static bool startWorker() {
         wchar_t msg[160];
         swprintf(msg, 160, L"Could not start the recorder (Windows error %lu).", GetLastError());
         g_armed = false;
+        endRecording();
         UnregisterHotKey(g_wnd, 1);
         updateUi(msg);
         return false;
@@ -404,19 +501,47 @@ static bool startWorker() {
 static void stopWorker() {
     if (!workerOn()) return;
     SetEvent(g_evStop);
-    if (WaitForSingleObject(g_worker, 8000) != WAIT_OBJECT_0) TerminateProcess(g_worker, 1);
+    // A recording being finished gets the time it needs; if it is cut off anyway, the next start recovers it.
+    const bool recording = WaitForSingleObject(g_evRecActive, 0) == WAIT_OBJECT_0;
+    if (recording) g_recActive = true;
+    if (WaitForSingleObject(g_worker, recording ? 60000 : 8000) != WAIT_OBJECT_0) { TerminateProcess(g_worker, 1); WaitForSingleObject(g_worker, 2000); }
     CloseHandle(g_worker);
     g_worker = nullptr;
     g_paused = false;
+    ResetEvent(g_evRecActive);
+    recPoll();
 }
 
 // Decides what the recorder should be doing right now. Called twice a second and after every change.
 static void evaluate() {
-    if (!g_armed) { stopWorker(); refreshStatus(); return; }
-    const bool want = s_mode == 1 || fullscreenAppRunning();
+    recPoll();
+    if (g_restart && !g_recActive) { g_restart = false; stopWorker(); }          // settings changed during the recording
+    if (!g_armed && !g_rec && !g_recActive) { stopWorker(); refreshStatus(); return; }
+    const int mode = g_recActive && workerOn() ? g_workerMode : s_mode;
+    const bool want = mode == 1 || fullscreenAppRunning();
+    if (g_recActive && workerOn() && mode == 0) {
+        // A recording belongs to one game. While its window is gone nothing is recorded, and after 3 seconds (or at
+        // once when another game is up) the recording ends and is saved.
+        const bool there = g_workerWnd && IsWindow(g_workerWnd) && (IsIconic(g_workerWnd) || isFullscreenApp(g_workerWnd));
+        if (!there) {
+            if (!g_paused) { SetEvent(g_evPause); g_paused = true; g_pausedSince = GetTickCount64(); }
+            if (!g_lostSince) g_lostSince = GetTickCount64();
+            DWORD pid = 0;
+            if (want && g_appWnd) GetWindowThreadProcessId(g_appWnd, &pid);
+            if (g_rec && pid && pid == g_workerPid) {        // same game, new window: save this part, carry on in a new file
+                g_recKeep = true;
+                stopWorker();
+                g_recKeep = false;
+                startWorker();
+            } else if (g_rec && (pid || GetTickCount64() - g_lostSince > 3000)) endRecording();
+            refreshStatus();
+            return;
+        }
+        g_lostSince = 0;
+    }
     if (want) {
         if (!workerOn()) { if (!startWorker()) { refreshStatus(); return; } }
-        else if (s_mode == 0) {
+        else if (mode == 0) {
             // The recorder captures one game window. If that window is gone (game closed, or it made a new window)
             // and another game window is up, restart on the new one so its picture and sound are recorded.
             const bool oldOk = g_workerWnd && IsWindow(g_workerWnd) && (IsIconic(g_workerWnd) || isFullscreenApp(g_workerWnd));
@@ -433,14 +558,31 @@ static void evaluate() {
 // Save hotkey / "Save clip now": only while the recorder is actually recording. In fullscreen-games mode with no
 // game open there is nothing to save, and the pop-up (or a low beep) says so.
 static void requestSave() {
-    if (workerOn() && !g_paused) { SetEvent(g_evSave); return; }
     if (!g_armed) return;
-    const int mode = (int)GetPrivateProfileIntW(L"papyrus", L"save_notify", 3, g_ini);
-    note::loadTheme(g_ini);
-    const bool shown = (mode & 2) && note::show(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), L"Clip not saved",
-                                               L"No fullscreen game is open.", true);
-    if ((mode & 1) || ((mode & 2) && !shown)) Beep(300, 150);
+    if (workerOn() && !g_paused) { SetEvent(g_evSave); return; }
+    tell(L"Clip not saved", L"No fullscreen game is open.", true);
 }
+
+// Record hotkey / Record button: start a recording, or stop the one that runs and save it.
+static void requestRecord(bool on) {
+    if (on == g_rec) return;
+    if (!on) {
+        const bool waiting = !g_recActive;
+        endRecording();
+        evaluate();
+        if (waiting && !g_recActive) tell(L"Recording cancelled", L"Nothing was recorded.", false);
+        return;
+    }
+    if (g_recActive) return;                                 // the last one is still being saved
+    DeleteFileW(g_recFile);
+    g_rec = true;
+    SetEvent(g_evRec);
+    evaluate();
+    if (g_rec && (!workerOn() || g_paused)) tell(L"Ready to record", L"It starts when a fullscreen game opens.", false);
+}
+
+// Settings the recorder reads at start-up changed: restart it, or, during a recording, once that has ended.
+static void restartWorker() { if (g_recActive) g_restart = true; else stopWorker(); }
 
 static void arm(bool on) {
     g_armed = on;
@@ -452,7 +594,7 @@ static void arm(bool on) {
 static void settingsChanged() {
     saveSettings();
     updateEstimate();
-    stopWorker();
+    restartWorker();
     evaluate();
 }
 
@@ -491,8 +633,10 @@ static void showWindow() {
 static void quit() {
     g_exiting = true;
     g_armed = false;
+    endRecording();
     stopWorker();
     UnregisterHotKey(g_wnd, 1);
+    UnregisterHotKey(g_wnd, 2);
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
     DestroyWindow(g_wnd);
 }
@@ -502,7 +646,9 @@ static void trayMenu() {
     AppendMenuW(m, MF_STRING | (g_armed ? MF_CHECKED : 0), IDC_TOGGLE, L"Replay buffer on");
     AppendMenuW(m, MF_STRING | (g_alwaysOn ? MF_CHECKED : 0), IDC_ALWAYS, L"Always on (start with Windows)");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING | (workerOn() ? 0 : MF_GRAYED), IDC_SAVE, L"Save clip now");
+    AppendMenuW(m, MF_STRING | (g_recActive && !g_rec ? MF_GRAYED : 0), IDM_RECORD,
+                g_recActive && !g_rec ? L"Saving the recording..." : g_recActive ? L"Stop recording and save" : g_rec ? L"Cancel recording" : L"Start recording");
+    AppendMenuW(m, MF_STRING | (workerOn() && g_armed ? 0 : MF_GRAYED), IDC_SAVE, L"Save clip now");
     AppendMenuW(m, MF_STRING, IDM_FOLDER, L"Open clips folder");
     AppendMenuW(m, MF_STRING, IDM_SHOW, L"Open Papyrus");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -525,7 +671,20 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             setTray(NIM_MODIFY);
         }
         break;
+    case WM_CTL_RECORD:
+        requestRecord(wp != 0);
+        return 0;
+    case WM_RECOVERED: {
+        wchar_t t[120];
+        if (wp == 1) wcscpy(t, L"It was cut off, but it's saved in your recordings.");
+        else swprintf(t, 120, L"%d recordings were cut off, but they're saved.", (int)wp);
+        tell(L"Recording recovered", t, false);
+        return 0;
+    }
     case WM_HOTKEY:
+        if (wp == 2) { requestRecord(!g_rec); return 0; }
+        requestSave();
+        return 0;
     case WM_CTL_SAVE:
         requestSave();
         return 0;
@@ -538,13 +697,15 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         const int oldBuffer = s_buffer, oldCodec = s_codec, oldEncoder = s_encoder;
         wchar_t oldDir[MAX_PATH];
         wcscpy(oldDir, s_bufferDir);
-        const UINT oldVk = s_vk, oldMods = s_mods;
+        const UINT oldVk = s_vk, oldMods = s_mods, oldRvk = s_rvk, oldRmods = s_rmods;
+        const int oldMode = s_mode;
         loadSettings();
         const bool always = GetPrivateProfileIntW(L"papyrus", L"always_on", 0, g_ini) != 0;
         if (always != g_alwaysOn) setAlwaysOn(always);
         if ((oldVk != s_vk || oldMods != s_mods) && g_armed) registerHotkey(true);
+        if (oldVk != s_vk || oldMods != s_mods || oldRvk != s_rvk || oldRmods != s_rmods) registerRecordKey();
         if (oldClip != s_clip || oldFps != s_fps || oldHeight != s_height || oldMic != s_mic || oldBuffer != s_buffer || oldCodec != s_codec || oldEncoder != s_encoder ||
-            _wcsicmp(oldDir, s_bufferDir) != 0) { updateEstimate(); stopWorker(); }
+            _wcsicmp(oldDir, s_bufferDir) != 0 || oldMode != s_mode) { updateEstimate(); restartWorker(); }
         evaluate();
         return 0;
     }
@@ -555,7 +716,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (LOWORD(wp) == IDC_LEN && s_clip != kClips[sel]) { s_clip = kClips[sel]; settingsChanged(); }
             else if (LOWORD(wp) == IDC_FPS && s_fps != kFps[sel]) { s_fps = kFps[sel]; settingsChanged(); }
             else if (LOWORD(wp) == IDC_QUAL && s_height != kHeights[sel]) { s_height = kHeights[sel]; settingsChanged(); }
-            else if (LOWORD(wp) == IDC_MODE && s_mode != sel) { s_mode = sel; saveSettings(); evaluate(); }
+            else if (LOWORD(wp) == IDC_MODE && s_mode != sel) { s_mode = sel; settingsChanged(); }
             return 0;
         }
         if (LOWORD(wp) == IDC_MIC) {
@@ -580,6 +741,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_TOGGLE: arm(!g_armed); return 0;
         case IDC_ALWAYS: setAlwaysOn(!g_alwaysOn); updateUi(nullptr); return 0;
         case IDC_SAVE:   requestSave(); return 0;
+        case IDM_RECORD: requestRecord(!g_rec); return 0;
         case IDC_OPEN:   showWindow(); return 0;
         case IDM_FOLDER: {                                  // the folder picked in the app, else the default
             wchar_t d[MAX_PATH] = L"";
@@ -605,13 +767,16 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 g_worker = nullptr;
                 g_armed = false;
                 g_paused = false;
+                if (WaitForSingleObject(g_evRecActive, 0) == WAIT_OBJECT_0) { g_recActive = true; ResetEvent(g_evRecActive); }
+                recPoll();
+                endRecording();
                 UnregisterHotKey(w, 1);
                 wchar_t err[400], msg[480];
                 readSmallFile(g_err, err, 400);
                 swprintf(msg, 480, L"The recorder stopped: %ls", err[0] ? err : L"unknown reason - see the log folder.");
                 updateUi(msg);
                 showWindow();
-            } else if (g_armed) {
+            } else if (g_armed || g_rec || g_recActive || workerOn()) {
                 if (workerOn() && !g_workerLine[0]) readSmallFile(g_stat, g_workerLine, 200);
                 evaluate();
             }
@@ -635,7 +800,7 @@ static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_QUERYENDSESSION:
         return TRUE;
     case WM_ENDSESSION:
-        if (wp) { stopWorker(); UnregisterHotKey(w, 1); Shell_NotifyIconW(NIM_DELETE, &g_nid); }
+        if (wp) { endRecording(); stopWorker(); UnregisterHotKey(w, 1); UnregisterHotKey(w, 2); Shell_NotifyIconW(NIM_DELETE, &g_nid); }
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
@@ -663,6 +828,8 @@ static int run(bool startHidden, const wchar_t* outDir, const wchar_t* dataDir, 
     swprintf(g_err, MAX_PATH, L"%ls\\last-error.txt", dataDir);
     swprintf(g_stat, MAX_PATH, L"%ls\\status.txt", dataDir);
     swprintf(g_state, MAX_PATH, L"%ls\\state.txt", dataDir);
+    swprintf(g_recFile, MAX_PATH, L"%ls\\record-result.txt", dataDir);
+    DeleteFileW(g_recFile);
     GetModuleFileNameW(nullptr, g_exe, MAX_PATH);
     g_alwaysOn = GetPrivateProfileIntW(L"papyrus", L"always_on", 0, g_ini) != 0;
     loadSettings();
@@ -671,6 +838,8 @@ static int run(bool startHidden, const wchar_t* outDir, const wchar_t* dataDir, 
     g_evStop = CreateEventW(nullptr, TRUE, FALSE, kStopEvent);
     g_evSave = CreateEventW(nullptr, FALSE, FALSE, kSaveEvent);
     g_evPause = CreateEventW(nullptr, TRUE, FALSE, kPauseEvent);
+    g_evRec = CreateEventW(nullptr, TRUE, FALSE, kRecEvent);
+    g_evRecActive = CreateEventW(nullptr, TRUE, FALSE, kRecActiveEvent);
 
     g_dpi = (int)GetDpiForSystem();
     g_font = CreateFontW(-S(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
@@ -744,6 +913,8 @@ static int run(bool startHidden, const wchar_t* outDir, const wchar_t* dataDir, 
     setTray(NIM_ADD);
     SetTimer(g_wnd, TIMER_WATCH, 500, nullptr);
 
+    registerRecordKey();
+    recoverSoon();                                          // recordings a crash or power cut left behind
     refreshStatus();
     if (g_alwaysOn) arm(true);
     if (!startHidden) showWindow();
