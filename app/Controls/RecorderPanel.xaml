@@ -62,11 +62,11 @@
                 <StackPanel x:Name="TileMode" Spacing="5">
                     <StackPanel Orientation="Horizontal" Spacing="6" Margin="4,0,0,0">
                         <FontIcon Glyph="&#xE7FC;" FontSize="13" Foreground="{ThemeResource PapyrusAccentBrush}" />
-                        <TextBlock Text="Record" Style="{StaticResource TileLabelStyle}" FontSize="12" />
+                        <TextBlock Text="Capture" Style="{StaticResource TileLabelStyle}" FontSize="12" />
                     </StackPanel>
                     <ComboBox x:Name="ModeBox" HorizontalAlignment="Stretch" SelectionChanged="Setting_SelectionChanged"
-                              AutomationProperties.Name="Record">
-                        <ComboBoxItem Content="Fullscreen games only" />
+                              AutomationProperties.Name="Capture">
+                        <ComboBoxItem Content="Fullscreen games" />
                         <ComboBoxItem Content="Whole screen" />
                     </ComboBox>
                 </StackPanel>

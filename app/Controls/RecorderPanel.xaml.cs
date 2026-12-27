@@ -215,12 +215,12 @@ public sealed partial class RecorderPanel : UserControl
     {
         double w = e.NewSize.Width;
         SaveNowText.Visibility = w < 700 ? Visibility.Collapsed : Visibility.Visible;     // narrow window: just the icon
-        int cols = w >= 780 ? 6 : w >= 400 ? 3 : 2;
+        int cols = w >= 795 ? 6 : w >= 400 ? 3 : 2;
         if (cols == _tileCols) return;
         _tileCols = cols;
         TilesGrid.ColumnDefinitions.Clear();
         TilesGrid.RowDefinitions.Clear();
-        double[] share = { 1.6, 1.3, 1.35, 1.05, 1, 0.9 };             // in one row, the longer choices get more room
+        double[] share = { 1.5, 1.25, 1.3, 1.15, 1.15, 0.95 };             // in one row, the longer choices get more room
         for (int c = 0; c < cols; c++) TilesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(cols == 6 ? share[c] : 1, GridUnitType.Star) });
         int rows = (6 + cols - 1) / cols;
         for (int r = 0; r < rows; r++) TilesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

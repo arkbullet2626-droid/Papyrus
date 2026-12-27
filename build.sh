@@ -42,3 +42,9 @@ RC
   engine/src/main.cpp dist/papyrus-engine.rc -o dist/papyrus-engine.exe \
   -ld3d11 -ldxgi -lavrt -lpdh -lpsapi -lwinmm -luser32 -lole32 -lshell32 -lgdi32 -ladvapi32 -lcomctl32 -ldwmapi -lversion -lmfplat -loleaut32 -lmmdevapi -Wl,--subsystem,windows -s
 ls -l dist/papyrus-engine.exe
+# "sh build.sh test" also makes the test build (engine/tests), which plays a file instead of capturing the screen
+if [ "$1" = test ]; then
+  "$PY" -m ziglang c++ -target x86_64-windows-gnu -std=c++20 -O2 -municode -static -DPAPYRUS_TEST_FEED -DPAPYRUS_VER="\"$VER\"" \
+    -Wno-unused-function engine/src/main.cpp dist/papyrus-engine.rc -o engine/tests/papyrus-test.exe \
+    -ld3d11 -ldxgi -lavrt -lpdh -lpsapi -lwinmm -luser32 -lole32 -lshell32 -lgdi32 -ladvapi32 -lcomctl32 -ldwmapi -lversion -lmfplat -loleaut32 -lmmdevapi -Wl,--subsystem,windows -s
+fi

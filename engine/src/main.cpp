@@ -1245,6 +1245,42 @@ static void applyAutoTier() {
     if (g_cfg.preset == 0) g_cfg.preset = (px * (uint64_t)g_cfg.fps > 2560ull * 1440 * 120 * 12 / 10) ? 3 : 4;
 }
 
+#ifdef PAPYRUS_TEST_FEED
+// Test builds only (never shipped): instead of the screen and the graphics card, plays a raw HEVC file (640x360, 60 fps,
+// one slice per frame) into the pipeline in real time, so everything after the encoder can be checked on a PC without one.
+static DWORD WINAPI feedThread(void*) {
+    wchar_t path[MAX_PATH] = L"";
+    GetEnvironmentVariableW(L"PAPYRUS_FEED", path, MAX_PATH);
+    FILE* f = _wfopen(path, L"rb");
+    if (!f) fatal("test feed not found");
+    std::vector<uint8_t> d(16u << 20);
+    d.resize(fread(d.data(), 1, d.size(), f));
+    fclose(f);
+    std::vector<uint32_t> at;
+    uint32_t after = 0, pos = 0, start = 0;
+    while (hevcFindStartCode(d.data(), (uint32_t)d.size(), pos, &after, &start)) { at.push_back(start); pos = after; }
+    at.push_back((uint32_t)d.size());
+    const int64_t t0 = qpc();
+    for (uint64_t n = 0; !g_stop.load();) {
+        uint32_t au = 0;
+        for (size_t i = 0; i + 1 < at.size() && !g_stop.load(); i++) {
+            uint32_t s = at[i];
+            while (!d[s]) s++;
+            const int type = (d[s + 1] >> 1) & 0x3F;
+            if (type >= 32) continue;                    // parameter sets belong to the frame after them
+            waitUntil(t0 + (int64_t)(n * (uint64_t)g_qpf / (uint64_t)g_cfg.fps));
+            a_submitted++;
+            deliverVideo(d.data() + at[au], at[i + 1] - at[au], type >= 16 && type <= 21, (int64_t)n, qpc());
+            a_completed++;
+            au = (uint32_t)i + 1;
+            n++;
+        }
+    }
+    g_captureDone.store(true);
+    return 0;
+}
+#endif
+
 // "alt+f10", "ctrl+shift+f9", "ctrl+alt+s" ...
 static bool parseHotkey(const wchar_t* text) {
     wchar_t buf[48];
@@ -2234,11 +2270,16 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     const int64_t tStartup = qpc();
+#ifdef PAPYRUS_TEST_FEED
+    g_srcW = g_encW = 640; g_srcH = g_encH = 360;
+    applyAutoTier();
+#else
     createDevice();
     startCapture();
     applyAutoTier();
     createVideoProcessor();
     initEncoder();
+#endif
     const double startupMs = qpcMs(qpc() - tStartup);
 
     g_timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -2392,9 +2433,13 @@ int wmain(int argc, wchar_t** argv) {
 
     HANDLE hSave = g_cfg.replay ? CreateThread(nullptr, 0, saveThread, nullptr, 0, nullptr) : nullptr;
     HANDLE hWriter = (g_cfg.discard || g_cfg.replay) ? nullptr : CreateThread(nullptr, 0, writerThread, nullptr, 0, nullptr);
+#ifdef PAPYRUS_TEST_FEED
+    HANDLE hOutput = nullptr, hCapture = CreateThread(nullptr, 0, feedThread, nullptr, 0, nullptr);
+#else
     HANDLE hOutput = CreateThread(nullptr, 0, outputThread, nullptr, 0, nullptr);
     initGpuCounters();
     HANDLE hCapture = CreateThread(nullptr, 0, captureThread, nullptr, 0, nullptr);
+#endif
     if (!g_cfg.child || (saveNotifyMode() & 1)) Beep(880, 120);   // buffer started (the hidden worker follows the sound setting)
 
     // Stats loop (this thread does nothing else)
@@ -2491,6 +2536,9 @@ int wmain(int argc, wchar_t** argv) {
     const double cpuAvg = (double)(processCpu100ns() - cpuStart) / 1e7 / runSeconds / ncpu * 100.0;
 
     // Drain the encoder, then flush it
+#ifdef PAPYRUS_TEST_FEED
+    (void)hOutput;
+#else
     if (g_useMf) {
         g_outputQuit.store(true);
         mfe::drain();                                    // the output thread ends once everything is out
@@ -2508,6 +2556,7 @@ int wmain(int argc, wchar_t** argv) {
     g_nv.nvEncEncodePicture(g_enc, &eos);
     if (g_async) WaitForSingleObject(g_evEos, 1000);
     }
+#endif
     if (hWriter) {
         g_writerQuit.store(true);
         SetEvent(g_ring.evData);
@@ -2546,7 +2595,9 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (!g_cfg.child || (saveNotifyMode() & 1)) Beep(660, 120);
 
+#ifndef PAPYRUS_TEST_FEED
     destroyEncoder();
+#endif
 
     // Summary against the budgets
     const bool openEnded = g_cfg.replay && !g_cfg.secondsSet;

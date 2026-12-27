@@ -35,7 +35,7 @@ jobs:
           PYTHON: python
         run: |
           python -m pip install --quiet ziglang
-          sh build.sh
+          sh build.sh ${{ github.ref != 'refs/heads/main' && 'test' || '' }}
 
       - name: Publish Papyrus app
         shell: pwsh
@@ -63,7 +63,7 @@ jobs:
         shell: pwsh
         run: |
           try { $f = Install-WindowsFeature Server-Media-Foundation; "CHECK media foundation: $($f.Success) restart $($f.RestartNeeded)" } catch { "CHECK media foundation: $_" }
-          Add-Type 'using System; using System.Runtime.InteropServices; public static class W { [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l); }'
+          Add-Type 'using System; using System.Runtime.InteropServices; public static class W { [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, IntPtr t); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l); }'
           $rec = "$env:USERPROFILE\Videos\Papyrus\Recordings"
           New-Item -ItemType Directory -Force $rec | Out-Null
           Copy-Item engine\tests\fixtures\cut-off.recording "$rec\Test Game 2026-12-27 12-00-00.recording"
@@ -72,7 +72,7 @@ jobs:
           $p = Start-Process dist\papyrus-engine.exe '--tray' -PassThru
           Start-Sleep 4
           "CHECK tray running: $(-not $p.HasExited) $($p.ExitCode)"
-          $h = [W]::FindWindowW('PapyrusControl', $null)
+          $h = [W]::FindWindowW('PapyrusControl', [IntPtr]::Zero)
           "CHECK window: $h"
           "CHECK idle: $((Get-Content $state -ErrorAction SilentlyContinue) -join ' ; ')"
           "CHECK recovered: $((Get-ChildItem $rec | ForEach-Object { $_.Name + ' ' + $_.Length }) -join ' ; ')"
@@ -85,7 +85,45 @@ jobs:
           [W]::PostMessageW($h, 0x800A, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep 1
           [W]::PostMessageW($h, 0x800D, [IntPtr]1, [IntPtr]0) | Out-Null; Start-Sleep 8
           "CHECK no encoder: $((Get-Content $state) -join ' ; ')"
-          Stop-Process $p -Force -ErrorAction SilentlyContinue
+          Stop-Process $p -Force -ErrorAction SilentlyContinue; Start-Sleep 1
+          # A real recording from start to finish with a stand-in video feed
+          function State { (Get-Content $state) -join ' ; ' }
+          function Files { (Get-ChildItem $rec | ForEach-Object { $_.Name + ' ' + $_.Length }) -join ' ; ' }
+          $env:PAPYRUS_FEED = (Resolve-Path engine\tests\fixtures\feed.h265).Path
+          Set-Content "$env:LOCALAPPDATA\Opifex\Papyrus\settings.ini" "[papyrus]`r`ncapture_mode=1`r`nfps=60`r`nclip_seconds=15`r`nbuffer_mode=1"
+          function Tray { $script:p = Start-Process engine\tests\papyrus-test.exe '--tray' -PassThru; Start-Sleep 3; $script:h = [W]::FindWindowW('PapyrusControl', [IntPtr]::Zero) }
+          function Send($m, $w) { [W]::PostMessageW($script:h, $m, [IntPtr]$w, [IntPtr]0) | Out-Null }
+          Tray
+          Send 0x800D 1; Start-Sleep 20; "CHECK A recording, clipping off: $(State)"; "CHECK A files: $(Files)"
+          Send 0x800D 0; Start-Sleep 3; "CHECK A stopped: $(State)"; "CHECK A files: $(Files)"
+          "CHECK A worker gone: $(@(Get-Process papyrus-test).Count) process"
+          Send 0x800B 1; Start-Sleep 4; Send 0x800D 1; Start-Sleep 14
+          Send 0x800C 0; Start-Sleep 2; "CHECK B both: $(State)"
+          Set-Content "$env:LOCALAPPDATA\Opifex\Papyrus\settings.ini" "[papyrus]`r`ncapture_mode=1`r`nfps=60`r`nclip_seconds=30`r`nbuffer_mode=2"
+          Send 0x800A 0; Start-Sleep 2; "CHECK B settings changed: $(State)"
+          Send 0x800D 0; Start-Sleep 4; "CHECK B stopped: $(State)"
+          "CHECK B clips: $((Get-ChildItem "$env:USERPROFILE\Videos\Papyrus\*.mp4" | ForEach-Object { $_.Name + ' ' + $_.Length }) -join ' ; ')"
+          # SSD buffer now; the recorder is killed in the middle, then the tray program must rescue the file
+          Send 0x800D 1; Start-Sleep 12; "CHECK C recording on SSD buffer: $(State)"
+          Get-Process papyrus-test | Where-Object { $_.Id -ne $p.Id } | Stop-Process -Force; Start-Sleep 4
+          "CHECK C killed: $(State)"; "CHECK C files: $(Files)"
+          # everything killed at once, like a power cut; the next start rescues it
+          Get-Process Papyrus -ErrorAction SilentlyContinue | Stop-Process -Force
+          Send 0x800D 1; Start-Sleep 10; Get-Process papyrus-test | Stop-Process -Force; Start-Sleep 1; "CHECK D cut: $(Files)"
+          Tray; "CHECK D rescued: $(Files)"
+          Send 0x800D 1; Start-Sleep 6
+          Get-ChildItem "$env:LOCALAPPDATA\Opifex\Papyrus\logs\papyrus-*.log" | Select-String 'record\]|All sound|\[save\]|ERROR|RAM peak|CPU average' | ForEach-Object { "CHECK log $($_.Line)" }
+          foreach ($f in Get-ChildItem $rec, "$env:USERPROFILE\Videos\Papyrus" -Filter *.mp4) {
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+            for ($i = 0; $i -lt $b64.Length; $i += 12000) { "FILE|$($f.Name)|$($b64.Substring($i, [Math]::Min(12000, $b64.Length - $i)))" }
+          }
+          $a = Start-Process dist\app\Papyrus.exe -PassThru; Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          New-Item -ItemType Directory -Force shots | Out-Null; $bmp.Save("$pwd\shots\app-recording.png")
+          Stop-Process $a -Force -ErrorAction SilentlyContinue
+          Get-Process papyrus-test -ErrorAction SilentlyContinue | Stop-Process -Force
           Remove-Item "$env:LOCALAPPDATA\Opifex\Papyrus\settings.ini" -ErrorAction SilentlyContinue
           Get-Process Papyrus, papyrus-engine -ErrorAction SilentlyContinue | Stop-Process -Force
 

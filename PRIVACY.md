@@ -15,11 +15,11 @@ Privacy contact: Rythm, support@opifexstudios.ca
 
 Nothing is recorded until you click **Start clipping** or **Record**, press your record hotkey (Ctrl+Shift+F10 unless you change it), or turn on **Always on** in Settings. While clipping or recording is on:
 
-- **Picture:** in "Fullscreen games only" mode (the default), only the window of the fullscreen game you're playing, and only while it's open. In "Whole screen" mode, everything on your main monitor, including other apps, notifications and anything else visible.
+- **Picture:** in "Fullscreen games" mode (the default), only the window of the fullscreen game you're playing, and only while it's open. In "Whole screen" mode, everything on your main monitor, including other apps, notifications and anything else visible.
 - **Sound:** only the game, Spotify and Discord, each on its own track, plus your **microphone** if you turn it on in Settings (it's off by default). No other app's sound is recorded.
   - **Discord sound includes the voices of the people you're talking to.** If you share clips, make sure the people in them are happy with that.
 - **The replay buffer:** the recording is kept only as the last few seconds (15 seconds to 2 minutes, your choice), compressed, and constantly overwritten. It's held in memory, or, if you choose "SSD" in Settings (or it's chosen automatically for long or 4K clips), in one hidden file that's deleted when clipping stops or Papyrus closes.
-- **Full recordings:** when you press **Record**, everything from then on is written to a file on your PC, with the same picture and sound as above, until you stop it. In "Fullscreen games only" mode it also stops by itself when the game closes. It stops by itself after 12 hours or when the disk is almost full. If your PC crashes while recording, Papyrus repairs the unfinished file the next time it starts.
+- **Full recordings:** when you press **Record**, everything from then on is written to a file on your PC, with the same picture and sound as above, until you stop it. In "Fullscreen games" mode it also stops by itself when the game closes. It stops by itself after 12 hours or when the disk is almost full. If your PC crashes while recording, Papyrus repairs the unfinished file the next time it starts.
 - **Game names:** to name your clips and recordings (for example "Rocket League 2026-12-20 15-11-31"), Papyrus reads the name of the fullscreen program that's open. To pick out the game, Spotify and Discord, it looks at the names of running programs. This stays on your PC.
 
 ## What stays on your PC

@@ -3,3 +3,4 @@ publish/
 *.zip
 bin/
 obj/
+engine/tests/papyrus-test.exe
